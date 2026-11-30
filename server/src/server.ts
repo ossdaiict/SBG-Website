@@ -1,6 +1,15 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
+// Global safety net: prevent ETIMEDOUT / ECONNREFUSED DB errors from crashing the process on startup.
+// The health check's consecutiveDbFailures counter handles intentional restarts after sustained DB outages.
+process.on('unhandledRejection', (reason) => {
+  console.error('[UnhandledRejection] Caught unhandled promise rejection (process will NOT exit):', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[UncaughtException] Caught uncaught exception (process will NOT exit):', err);
+});
+
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
