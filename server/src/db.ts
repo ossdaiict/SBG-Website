@@ -19,11 +19,11 @@ if (!process.env.JWT_SECRET) {
 export const db = new Pool({
   connectionString: databaseUrl,
   ssl: databaseUrl?.includes('localhost') ? false : { rejectUnauthorized: false },
-  max: 15,
-  idleTimeoutMillis: 30000,
+  max: Number(process.env.DB_POOL_MAX) || 7, // Optimized to prevent Aiven OOM crashes (default: 7)
+  idleTimeoutMillis: Number(process.env.DB_IDLE_TIMEOUT) || 10000, // Reclaim idle memory after 10s
   connectionTimeoutMillis: 30000, // 30s to handle Neon/Cloud PostgreSQL cold-start wakeups
   keepAlive: true,
-  keepAliveInitialDelayMillis: 10000,
+  keepAliveInitialDelayMillis: 2000, // Faster dead socket detection on network drops
 });
 
 // Catch idle client errors so they don't crash the Node.js process

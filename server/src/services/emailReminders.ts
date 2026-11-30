@@ -53,41 +53,55 @@ export const startCronJobs = () => {
   // Run every day at 2:00 AM to clean up old notifications
   cron.schedule('0 2 * * *', async () => {
     console.log('Running daily notification cleanup...');
+    const client = await db.connect();
     try {
-      const result = await db.query(`
+      await client.query('SET statement_timeout = 10000');
+      const result = await client.query(`
         DELETE FROM notifications 
         WHERE created_at < CURRENT_TIMESTAMP - INTERVAL '7 days'
       `);
       console.log(`Deleted ${result.rowCount} notifications older than 7 days.`);
     } catch (error) {
       console.error('Error cleaning up old notifications:', error);
+    } finally {
+      client.release(true); // Destroy socket so it never sits idle
     }
   });
   // Run every 15 minutes to auto-reject pending past events and bookings
   cron.schedule('*/15 * * * *', async () => {
     console.log('Running auto-reject for past pending requests...');
+    const client = await db.connect();
     try {
-      // Reject pending bookings whose end_time has passed
-      const bookingResult = await db.query(`
-        UPDATE bookings
-        SET status = 'rejected'
-        WHERE status = 'pending' AND end_time < CURRENT_TIMESTAMP
+      // Run both auto-rejects in a single roundtrip with a strict 5s statement timeout
+      await client.query('SET statement_timeout = 5000');
+      
+      const result = await client.query(`
+        WITH rejected_b AS (
+          UPDATE bookings
+          SET status = 'rejected'
+          WHERE status = 'pending' AND end_time < CURRENT_TIMESTAMP
+          RETURNING 1
+        ),
+        rejected_e AS (
+          UPDATE events
+          SET status = 'rejected'
+          WHERE status = 'pending' AND COALESCE(end_date, date) < CURRENT_TIMESTAMP
+          RETURNING 1
+        )
+        SELECT 
+          (SELECT count(*) FROM rejected_b) AS bookings_count,
+          (SELECT count(*) FROM rejected_e) AS events_count;
       `);
-      if (bookingResult.rowCount && bookingResult.rowCount > 0) {
-        console.log(`Auto-rejected ${bookingResult.rowCount} past pending bookings.`);
-      }
 
-      // Reject pending events whose end_date has passed
-      const eventResult = await db.query(`
-        UPDATE events
-        SET status = 'rejected'
-        WHERE status = 'pending' AND COALESCE(end_date, date) < CURRENT_TIMESTAMP
-      `);
-      if (eventResult.rowCount && eventResult.rowCount > 0) {
-        console.log(`Auto-rejected ${eventResult.rowCount} past pending events.`);
+      const { bookings_count, events_count } = result.rows[0] || {};
+      if (Number(bookings_count) > 0 || Number(events_count) > 0) {
+        console.log(`Auto-rejected ${bookings_count} past bookings and ${events_count} past events.`);
       }
     } catch (error) {
       console.error('Error running auto-reject cron:', error);
+    } finally {
+      // Explicitly release client back to pool (or destroy it if broken)
+      client.release(true); // passing true forces destroy so no stale/idle connection lingers in pool
     }
   });
 };

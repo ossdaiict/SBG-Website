@@ -245,11 +245,28 @@ app.use((req, _res, next) => {
   next();
 });
 
+let consecutiveDbFailures = 0;
+const MAX_CONSECUTIVE_DB_FAILURES = 5; // After 5 consecutive failed checks (2.5 mins), auto-restart process
+
 app.get('/api/health', async (_req, res) => {
   try {
-    await db.query('SELECT 1');
+    // 3-second hard timeout so healthcheck NEVER hangs past Docker's timeout
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Healthcheck DB query timed out')), 3000)
+    );
+    await Promise.race([db.query('SELECT 1'), timeoutPromise]);
+    consecutiveDbFailures = 0;
     res.json({ status: 'ok', build: BUILD_VERSION });
-  } catch {
+  } catch (err) {
+    consecutiveDbFailures++;
+    console.error(`DB Health check failed (${consecutiveDbFailures}/${MAX_CONSECUTIVE_DB_FAILURES}):`, err);
+
+    // Auto-Recovery: Exit process so Docker's `restart: unless-stopped` recycles the container & stale pool
+    if (consecutiveDbFailures >= MAX_CONSECUTIVE_DB_FAILURES) {
+      console.error('Too many consecutive DB failures. Triggering automatic restart for self-healing...');
+      setTimeout(() => process.exit(1), 500);
+    }
+
     res.status(503).json({ status: 'unhealthy', build: BUILD_VERSION });
   }
 });

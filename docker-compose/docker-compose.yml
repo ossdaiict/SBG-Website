@@ -35,7 +35,7 @@ services:
           "require('http').get('http://127.0.0.1:4000/api/health',r=>{r.resume();process.exit(r.statusCode===200?0:1)}).on('error',()=>process.exit(1))",
         ]
       interval: 30s
-      timeout: 5s
+      timeout: 10s
       retries: 3
       start_period: 25s
     logging:
