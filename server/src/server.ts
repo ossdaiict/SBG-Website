@@ -259,9 +259,10 @@ const MAX_CONSECUTIVE_DB_FAILURES = 5; // After 5 consecutive failed checks (2.5
 
 app.get('/api/health', async (_req, res) => {
   try {
-    // 3-second hard timeout so healthcheck NEVER hangs past Docker's timeout
+    // 8-second hard timeout — enough for Neon cold-start SSL handshake (India→US ~200ms RTT + 3-way TLS)
+    // but short enough to always respond before Docker's 10s healthcheck timeout
     const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Healthcheck DB query timed out')), 3000)
+      setTimeout(() => reject(new Error('Healthcheck DB query timed out')), 8000)
     );
     await Promise.race([db.query('SELECT 1'), timeoutPromise]);
     consecutiveDbFailures = 0;
