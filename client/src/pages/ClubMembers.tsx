@@ -189,6 +189,13 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
     setEditDialogOpen(true);
   };
 
+  const isEditingPastMember = Boolean(
+    editingMember &&
+      (editingMember.tenure_end_reason ||
+        (editingMember.tenure_end_date &&
+          new Date(editingMember.tenure_end_date) < new Date(new Date().setHours(0, 0, 0, 0))))
+  );
+
   const saveMember = async () => {
     setIsSaving(true);
     try {
@@ -196,9 +203,11 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
         await apiRequest<ClubMember>(`/api/club-members/${editingMember.id}`, {
           method: 'PATCH',
           auth: true,
-          body: formData,
+          body: isEditingPastMember
+            ? { tenure_end_reason: formData.tenure_end_reason || 'Tenure Ended' }
+            : formData,
         });
-        toastSuccess('Member details updated successfully');
+        toastSuccess(isEditingPastMember ? 'Departure reason updated successfully' : 'Member details updated successfully');
       } else {
         await apiRequest<ClubMember>('/api/club-members', {
           method: 'POST',
@@ -498,15 +507,36 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
         <DialogContent className="sm:max-w-md rounded-2xl max-h-[90dvh] overflow-y-auto">
           <DialogHeader className="pb-1">
             <DialogTitle className="text-xl font-bold text-textPrimary">
-              {editingMember ? 'Edit Member Details' : `Add ${entityType} Member`}
+              {isEditingPastMember ? 'Edit Departure Reason' : editingMember ? 'Edit Member Details' : `Add ${entityType} Member`}
             </DialogTitle>
             <DialogDescription className="text-sm text-textMuted">
-              {editingMember
-                ? `Update information for ${editingMember.full_name}`
-                : `Enter the ${entityType.toLowerCase()} details to add a new member.`}
+              {isEditingPastMember
+                ? `Update departure reason for ${editingMember?.full_name}`
+                : editingMember
+                  ? `Update information for ${editingMember.full_name}`
+                  : `Enter the ${entityType.toLowerCase()} details to add a new member.`}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-4 py-2">
+            {isEditingPastMember ? (
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="edit_tenure_end_reason" className="text-sm font-medium">Departure Reason *</Label>
+                <Select
+                  value={formData.tenure_end_reason || 'Tenure Ended'}
+                  onValueChange={(val) => setFormData({ ...formData, tenure_end_reason: val })}
+                >
+                  <SelectTrigger id="edit_tenure_end_reason" className="w-full rounded-xl">
+                    <SelectValue placeholder="Select Reason" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Resigned">Resigned</SelectItem>
+                    <SelectItem value="Impeached">Impeached</SelectItem>
+                    <SelectItem value="Tenure Ended">Tenure Ended</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : (
+              <>
             <div className="flex flex-col gap-2">
               <Label htmlFor="full_name" className="text-sm font-medium">Full Name *</Label>
               <Input
@@ -605,11 +635,24 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
                 setDate={(d) => setFormData({ ...formData, tenure_start_date: d ? toLocalISOString(d) : '' })}
               />
             </div>
+              </>
+            )}
           </div>
           <DialogFooter className="pt-4 border-t border-borderSoft">
             <Button
               onClick={saveMember}
-              disabled={isSaving || !formData.full_name.trim() || !formData.roll_number.trim() || !formData.email.trim() || !formData.email.trim().endsWith('@dau.ac.in') || !isValidPhoneNumber(formData.phone) || !formData.tenure_start_date.trim() || !formData.designation.trim()}
+              disabled={
+                isSaving ||
+                (isEditingPastMember
+                  ? !formData.tenure_end_reason
+                  : !formData.full_name.trim() ||
+                    !formData.roll_number.trim() ||
+                    !formData.email.trim() ||
+                    !formData.email.trim().endsWith('@dau.ac.in') ||
+                    !isValidPhoneNumber(formData.phone) ||
+                    !formData.tenure_start_date.trim() ||
+                    !formData.designation.trim())
+              }
               className="rounded-xl w-full sm:w-auto"
             >
               {isSaving ? 'Saving...' : editingMember ? 'Save Changes' : 'Add Member'}

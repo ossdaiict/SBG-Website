@@ -226,7 +226,7 @@ const MyBookings: React.FC<MyBookingsProps> = ({ currentUser }) => {
                       <div className="flex-1">
                         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                           <div className="flex-1">
-                            <h3 className={cn("text-2xl font-bold", (booking.eventName && booking.eventName !== booking.bookingName) ? "mb-1" : "mb-2", isPast ? 'text-textMuted' : 'text-textPrimary')}>{booking.bookingName}</h3>
+                            <h3 className={cn("text-2xl font-bold", (booking.eventName && booking.eventName !== booking.bookingName) ? "mb-1" : "mb-2", isPast ? 'text-textMuted' : 'text-textPrimary')}>{booking.bookingName || booking.eventName || (booking.eventType === 'closed_club' ? 'Club Meeting' : 'Booking')}</h3>
                             {booking.eventName && booking.eventName !== booking.bookingName && (
                               <p className={cn("text-sm mb-3 font-medium", isPast ? 'text-textMuted/70' : 'text-textMuted')}>Linked Event: {booking.eventName}</p>
                             )}

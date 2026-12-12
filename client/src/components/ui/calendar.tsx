@@ -119,20 +119,12 @@ function CalendarDayButton({
       {...props}
       className={cn(
         className,
-        /* -------------------------------------------------------------- */
-        /* IMPORTANT: fluid date button                                  */
-        /* -------------------------------------------------------------- */
-
-        "w-[90%]",
-        "max-w-[var(--cell-size)]",
-        "aspect-square",
-        "h-auto",
-        "mx-auto",
+        "w-9 h-9 sm:w-10 sm:h-10",
+        "mx-auto p-0",
 
         "flex flex-col",
         "justify-center",
         "items-center",
-        "gap-0.5",
 
         "font-medium",
         "leading-none",
@@ -146,13 +138,13 @@ function CalendarDayButton({
 
         hasEvents &&
           !isDisabled &&
-          "cursor-pointer hover:shadow-[0_0_0_1px_hsl(var(--primary)/0.35)]",
+          "pb-1.5 cursor-pointer hover:shadow-[0_0_0_1px_hsl(var(--primary)/0.35)]",
 
         /* Selected */
         isSelected && "bg-brand text-white hover:bg-brand hover:text-white",
 
         /* Today */
-        isToday && !isSelected && "ring-1 ring-brand/60 text-brand",
+        isToday && !isSelected && "ring-2 ring-brand/70 text-brand font-semibold",
 
         /* Outside days */
         isOutside && "text-textMuted/40",
@@ -168,13 +160,15 @@ function CalendarDayButton({
         <span
           className={cn(
             "absolute",
-            "bottom-[8%]",
+            "bottom-1",
             "left-1/2",
             "-translate-x-1/2",
-            "w-1.5",
-            "h-1.5",
+            "w-1",
+            "h-1",
+            "sm:w-1.5",
+            "sm:h-1.5",
             "rounded-full",
-            isSelected ? "bg-white" : "bg-primary",
+            isSelected ? "bg-white" : "bg-brand",
           )}
         />
       )}
@@ -776,17 +770,12 @@ function Calendar({
             /* ------------------------------------------------------------ */
 
             day_button: cn(
-              "w-full",
-              "min-w-0",
-              "aspect-square",
-              "h-auto",
-              "max-w-none",
-              "mx-auto",
+              "w-9 h-9 sm:w-10 sm:h-10",
+              "mx-auto p-0",
               "flex",
               "items-center",
               "justify-center",
               "rounded-full",
-              defaultClassNames.day_button,
             ),
 
             /* ------------------------------------------------------------ */

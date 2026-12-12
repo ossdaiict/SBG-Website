@@ -221,8 +221,9 @@ export const createBooking = async (req: Request, res: Response) => {
 
   const daysGap = (earliestStart.getTime() - Date.now()) / (1000 * 60 * 60 * 24);
   const requiredDays = MIN_DAYS_BY_EVENT[eventType];
-  if (daysGap < requiredDays) {
-    const gapMsg = `Short notice booking (${Math.floor(daysGap)} days advance). Requires ${requiredDays} days advance notice.`;
+  if (requiredDays > 0 && daysGap < requiredDays) {
+    const displayDays = Math.max(0, Math.floor(daysGap));
+    const gapMsg = `Short notice booking (${displayDays} days advance). Requires ${requiredDays} days advance notice.`;
     if (!issueFlag) {
       issueFlag = gapMsg;
     } else {
@@ -622,8 +623,9 @@ export const updateBookingTimings = async (req: Request, res: Response) => {
 
       const daysGap = (earliestStart.getTime() - Date.now()) / (1000 * 60 * 60 * 24);
       const requiredDays = MIN_DAYS_BY_EVENT[eventType];
-      if (daysGap < requiredDays) {
-        const gapMsg = `Short notice booking (${Math.floor(daysGap)} days advance). Requires ${requiredDays} days advance notice.`;
+      if (requiredDays > 0 && daysGap < requiredDays) {
+        const displayDays = Math.max(0, Math.floor(daysGap));
+        const gapMsg = `Short notice booking (${displayDays} days advance). Requires ${requiredDays} days advance notice.`;
         if (!issueFlag) {
           issueFlag = gapMsg;
         } else {

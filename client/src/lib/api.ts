@@ -128,8 +128,8 @@ export const mapBooking = (booking: ApiBooking) => {
 
   return {
     id: booking.id,
-    eventName: booking.event_name,
-    bookingName: booking.booking_name,
+    eventName: booking.event_name || '',
+    bookingName: booking.booking_name || booking.event_name || (booking.event_type === 'closed_club' ? 'Club Meeting' : 'Booking'),
     venueId: booking.venue_id,
     venueName: booking.venues?.name || booking.venue_id,
     clubName: booking.clubs?.name || booking.club_id,

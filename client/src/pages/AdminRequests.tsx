@@ -553,7 +553,7 @@ const AdminRequestRow: React.FC<AdminRequestRowProps> = ({
             </div>
             <div>
               <div className="font-semibold text-textPrimary text-base flex items-center gap-2 flex-wrap">
-                <span>{req.bookingName}</span>
+                <span>{req.bookingName || req.eventName || (req.eventType === 'closed_club' ? 'Club Meeting' : 'Booking')}</span>
                 {req.issueFlag && (
                   <Popover>
                     <PopoverTrigger asChild>
@@ -602,7 +602,7 @@ const AdminRequestRow: React.FC<AdminRequestRowProps> = ({
                   </Popover>
                 )}
               </div>
-              {req.bookingName && req.bookingName !== req.eventName && (
+              {req.eventName && req.bookingName && req.bookingName !== req.eventName && (
                 <div className="text-xs text-textMuted mt-0.5 font-medium">
                   Event: {req.eventName}
                 </div>

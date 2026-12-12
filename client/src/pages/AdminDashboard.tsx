@@ -624,11 +624,6 @@ const AdminDashboard: React.FC = () => {
                     selected={selectedDate}
                     onSelect={setSelectedDate}
                     events={calendarEventsWithVenue}
-                    modifiers={{ hasEvents: eventDates }}
-                    modifiersClassNames={{
-                      hasEvents:
-                        "relative after:absolute after:bottom-[8%] after:left-1/2 after:-translate-x-1/2 after:w-1.5 after:h-1.5 after:rounded-full after:bg-primary",
-                    }}
                     className="rounded-2xl"
                   />
                 </div>
@@ -661,7 +656,7 @@ const AdminDashboard: React.FC = () => {
                               <div className="flex min-w-0 items-start justify-between gap-2">
                                 <div className="min-w-0 flex-1">
                                   <div className="mb-1 break-words text-sm font-semibold text-textPrimary">
-                                    {event.bookingName}
+                                    {event.bookingName || event.eventName || (event.eventType === 'closed_club' ? 'Club Meeting' : 'Booking')}
                                   </div>
 
                                   {event.eventName &&
@@ -821,9 +816,10 @@ const AdminDashboard: React.FC = () => {
                           </Badge>
                         </div>
                         <h3 className="text-base sm:text-lg font-medium text-foreground">
-                          {req.bookingName || req.eventName}
+                          {req.bookingName || req.eventName || (req.eventType === 'closed_club' ? 'Club Meeting' : 'Booking')}
                         </h3>
-                        {req.bookingName &&
+                        {req.eventName &&
+                        req.bookingName &&
                         req.bookingName !== req.eventName ? (
                           <div className="text-xs text-textMuted mt-0.5 font-medium">
                             Event: {req.eventName}

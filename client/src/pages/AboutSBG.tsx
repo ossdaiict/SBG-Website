@@ -68,7 +68,7 @@ interface Member {
     organization_type: string;
 }
 
-const SBG_DESCRIPTION = `The students of DAU (Formerly DAU) have constituted a self-governing democratic organization called DAU Student Body Government, to achieve the following:`;
+const SBG_DESCRIPTION = `The students of DAU (Formerly DAIICT) have constituted a self-governing democratic organization called DAU Student Body Government, to achieve the following:`;
 
 const SBG_OBJECTIVES = [
     'Monitoring and regulation of all student activities.',

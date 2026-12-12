@@ -1,13 +1,14 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
-// Global safety net: prevent ETIMEDOUT / ECONNREFUSED DB errors from crashing the process on startup.
-// The health check's consecutiveDbFailures counter handles intentional restarts after sustained DB outages.
+// Global safety net: prevent ETIMEDOUT / ECONNREFUSED promise rejections from crashing on startup.
+// On uncaughtException, exit so Docker's restart policy recovers from any corrupted process state.
 process.on('unhandledRejection', (reason) => {
   console.error('[UnhandledRejection] Caught unhandled promise rejection (process will NOT exit):', reason);
 });
 process.on('uncaughtException', (err) => {
-  console.error('[UncaughtException] Caught uncaught exception (process will NOT exit):', err);
+  console.error('[UncaughtException] Fatal uncaught exception; exiting for clean restart:', err);
+  process.exit(1);
 });
 
 import compression from 'compression';
@@ -27,7 +28,7 @@ import clubMembersRoutes from './routes/clubMembers';
 import notificationRoutes from './routes/notifications';
 
 // 1. Swap Supabase for your new Neon DB Pool
-import { db } from './db';
+import { db, dbProvider } from './db';
 import { getAuthProfile } from './services/profile';
 import { verifyUserToken } from './utils/jwt';
 
@@ -257,16 +258,21 @@ app.use((req, _res, next) => {
 let consecutiveDbFailures = 0;
 const MAX_CONSECUTIVE_DB_FAILURES = 5; // After 5 consecutive failed checks (2.5 mins), auto-restart process
 
-app.get('/api/health', async (_req, res) => {
+app.get('/api/health', async (req, res) => {
+  // On Neon, skip pinging the DB on Docker's 30s healthcheck unless ?db=true is passed
+  // so Neon can auto-suspend after 5 minutes of inactivity and preserve CU-hours.
+  if (dbProvider === 'neon' && req.query.db !== 'true') {
+    return res.json({ status: 'ok', provider: dbProvider, build: BUILD_VERSION });
+  }
+
   try {
-    // 8-second hard timeout — enough for Neon cold-start SSL handshake (India→US ~200ms RTT + 3-way TLS)
-    // but short enough to always respond before Docker's 10s healthcheck timeout
+    // 8-second hard timeout so healthcheck never hangs past Docker's 10s timeout
     const timeoutPromise = new Promise((_, reject) =>
       setTimeout(() => reject(new Error('Healthcheck DB query timed out')), 8000)
     );
     await Promise.race([db.query('SELECT 1'), timeoutPromise]);
     consecutiveDbFailures = 0;
-    res.json({ status: 'ok', build: BUILD_VERSION });
+    res.json({ status: 'ok', provider: dbProvider, build: BUILD_VERSION });
   } catch (err) {
     consecutiveDbFailures++;
     console.error(`DB Health check failed (${consecutiveDbFailures}/${MAX_CONSECUTIVE_DB_FAILURES}):`, err);

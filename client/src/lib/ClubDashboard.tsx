@@ -132,11 +132,6 @@ const ScheduleCalendarCard = ({
                 selected={selectedDate}
                 onSelect={onSelectDate}
                 events={calendarEvents}
-                modifiers={{ hasEvents: eventDates }}
-                modifiersClassNames={{
-                  hasEvents:
-                    "relative after:absolute after:bottom-[8%] after:left-1/2 after:-translate-x-1/2 after:w-1.5 after:h-1.5 after:rounded-full after:bg-primary",
-                }}
                 className="rounded-2xl mx-auto xl:mx-0"
               />
             </div>
@@ -165,7 +160,7 @@ const ScheduleCalendarCard = ({
                           <Card className="border border-borderSoft rounded-xl transition-colors">
                             <CardContent className="p-4">
                               <div className="font-semibold text-foreground text-sm mb-1">
-                                {event.bookingName}
+                                {event.bookingName || event.eventName || (event.eventType === 'closed_club' ? 'Club Meeting' : 'Booking')}
                               </div>
                               {event.eventName &&
                                 event.eventName !== event.bookingName && (
@@ -824,14 +819,14 @@ const ClubDashboard: React.FC<ClubDashboardProps> = ({ user }) => {
                   .slice(0, 5)
                   .map((event) => (
                     <div
-                      key={event.batchId || event.ids?.[0]}
+                      key={event.ids?.join('-') || `${event.batchId || 'item'}-${event.startTimeISO || event.date}`}
                       className="p-2 hover:bg-hoverSoft transition-colors"
                     >
                       <div className="font-semibold text-foreground text-sm">
                         <span className="text-xs text-muted-foreground font-normal mr-1.5">
                           Booking Name:
                         </span>
-                        {event.bookingName}
+                        {event.bookingName || event.eventName || (event.eventType === 'closed_club' ? 'Club Meeting' : 'Booking')}
                       </div>
                       {event.eventName &&
                         event.eventName !== event.bookingName && (

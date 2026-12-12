@@ -12,7 +12,6 @@
     "seed": "ts-node seed.ts"
   },
   "dependencies": {
-    "@acpr/rate-limit-postgresql": "^1.4.1",
     "@neondatabase/serverless": "^1.2.2",
     "bcryptjs": "^3.0.3",
     "compression": "^1.8.1",

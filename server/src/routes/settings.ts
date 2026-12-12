@@ -1,6 +1,7 @@
 import express from 'express';
 import { db, withTransaction } from '../db';
 import authMiddleware from '../middleware/auth';
+import { invalidateUserProfileCache } from './auth';
 
 const router = express.Router();
 
@@ -42,6 +43,7 @@ router.post('/', authMiddleware, adminOnly, async (req, res) => {
         );
       }
     });
+    invalidateUserProfileCache();
     res.json({ success: true });
   } catch (error: any) {
     res.status(500).json({ error: error.message });

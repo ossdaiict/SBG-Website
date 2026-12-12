@@ -1,5 +1,5 @@
 import cron from 'node-cron';
-import { db } from '../db';
+import { db, dbProvider } from '../db';
 
 export const startCronJobs = () => {
   // Run every day at 10:00 AM
@@ -67,8 +67,9 @@ export const startCronJobs = () => {
       client.release(true); // Destroy socket so it never sits idle
     }
   });
-  // Run every 15 minutes to auto-reject pending past events and bookings
-  cron.schedule('*/15 * * * *', async () => {
+  // Run every 2 hours on Neon (to allow auto-suspend), or every 15 minutes on other providers
+  const autoRejectSchedule = dbProvider === 'neon' ? '0 */2 * * *' : '*/15 * * * *';
+  cron.schedule(autoRejectSchedule, async () => {
     console.log('Running auto-reject for past pending requests...');
     const client = await db.connect();
     try {
