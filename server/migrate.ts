@@ -42,11 +42,14 @@ function createClient(): Client {
     console.error('DATABASE_URL is required');
     process.exit(1);
   }
-  const databaseUrl = connectionString.replace(/([?&])sslmode=[^&]*&?/g, '$1').replace(/[?&]$/, '');
+  const databaseUrl = connectionString
+    .replace(/([?&])(sslmode|channel_binding)=[^&]*&?/g, '$1')
+    .replace(/[?&]$/, '');
+  const isLocal = databaseUrl.includes('localhost') || databaseUrl.includes('127.0.0.1');
 
   return new Client({
     connectionString: databaseUrl,
-    ssl: databaseUrl.includes('localhost') ? false : { rejectUnauthorized: false },
+    ssl: isLocal ? false : { rejectUnauthorized: false },
   });
 }
 // ── Schema bootstrap ────────────────────────────────────────────────

@@ -10,9 +10,14 @@ async function seed() {
         process.exit(1);
     }
 
+    const databaseUrl = connectionString
+        .replace(/([?&])(sslmode|channel_binding)=[^&]*&?/g, '$1')
+        .replace(/[?&]$/, '');
+    const isLocal = databaseUrl.includes('localhost') || databaseUrl.includes('127.0.0.1');
+
     const client = new Client({
-        connectionString,
-        ssl: connectionString.includes('localhost') ? false : { rejectUnauthorized: false },
+        connectionString: databaseUrl,
+        ssl: isLocal ? false : { rejectUnauthorized: false },
     });
     await client.connect();
 

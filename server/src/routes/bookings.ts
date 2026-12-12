@@ -3,6 +3,7 @@ import { cache, CACHE_KEYS, invalidateClubs, invalidatePublicBookings } from '..
 import { checkConflict, createBooking, updateBookingTimings, getBusyVenues } from '../controllers/bookingController';
 import { db, withTransaction } from '../db';
 import authMiddleware from '../middleware/auth';
+import { invalidateUserProfileCache } from './auth';
 import { io } from '../server';
 import { CO_CURRICULAR_LIMIT, countCoCurricularBookings, getSemesterRange } from '../services/semesterUtils';
 
@@ -190,6 +191,7 @@ router.patch('/clubs/my-club', authMiddleware, async (req, res) => {
     );
 
     invalidateClubs();
+    invalidateUserProfileCache(req.user.id);
 
     return res.json(rows[0]);
   } catch (error: any) {

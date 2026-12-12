@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ErrorBoundary } from './components/error-boundary';
 import { LoadingScreen } from './components/LoadingScreen';
 import { PublicLayout } from './components/PublicLayout';
 import { apiRequest } from './lib/api';
 import { getSocket, reconnectSocket, SOCKET_EVENTS } from './lib/socket';
+import { toastError, toastSuccess } from './lib/toast';
 import { useDocumentTitle } from './lib/useDocumentTitle';
 import { User } from './types';
 const LandingPage = React.lazy(() => import('./pages/LandingPage'));
@@ -68,6 +69,7 @@ const cacheUser = (nextUser: User | null) => {
 
 const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(() => getCachedUser());
+  const [accounts, setAccounts] = useState<User[]>([]);
   const [isInitializing, setIsInitializing] = useState(false);
 
   // Establish the socket during idle time so it does not compete with critical initial page render (FCP/LCP)
@@ -109,37 +111,93 @@ const App: React.FC = () => {
 
   const handleSessionFailed = () => {
     setUser(null);
+    setAccounts([]);
     cacheUser(null);
+  };
+
+  const refreshAccounts = useCallback(async () => {
+    try {
+      const data = await apiRequest<{ activeUserId: string; accounts: User[] }>('/api/auth/accounts');
+      setAccounts(data.accounts || []);
+    } catch (err) {
+      console.error('Failed to fetch signed-in accounts:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (user?.id && accounts.length === 0) {
+      void refreshAccounts();
+    } else if (!user) {
+      setAccounts([]);
+    }
+  }, [user?.id, accounts.length, refreshAccounts]);
+
+  const applyActiveUser = (nextUser: User | null) => {
+    setUser(nextUser);
+    cacheUser(nextUser);
+    reconnectSocket();
+
+    if (!nextUser) return;
+
+    const socket = getSocket();
+    if (!socket) return;
+
+    if (nextUser.role === 'admin') {
+      socket.emit(SOCKET_EVENTS.JOIN_ADMIN);
+    } else if (nextUser.clubId) {
+      socket.emit(SOCKET_EVENTS.JOIN_CLUB, nextUser.clubId);
+    }
   };
 
   const handleLogin = (loggedInUser: User) => {
-    setUser(loggedInUser);
-    cacheUser(loggedInUser);
+    applyActiveUser(loggedInUser);
+    setAccounts((prev) => {
+      const exists = prev.some((acc) => acc.id === loggedInUser.id || acc.email === loggedInUser.email);
+      return exists ? prev.map((acc) => (acc.id === loggedInUser.id ? loggedInUser : acc)) : [...prev, loggedInUser];
+    });
+    void refreshAccounts();
+  };
 
-    reconnectSocket();
-
-    // Join the appropriate socket room after login
-    const socket = getSocket();
-
-    if (!socket) return;
-
-    if (loggedInUser.role === 'admin') {
-      socket.emit(SOCKET_EVENTS.JOIN_ADMIN);
-    } else if (loggedInUser.clubId) {
-      socket.emit(SOCKET_EVENTS.JOIN_CLUB, loggedInUser.clubId);
+  const handleSwitchAccount = async (targetUserId: string) => {
+    if (!targetUserId || targetUserId === user?.id) return;
+    try {
+      const { user: nextUser } = await apiRequest<{ user: User }>('/api/auth/switch-account', {
+        method: 'POST',
+        body: { userId: targetUserId },
+      });
+      applyActiveUser(nextUser);
+      toastSuccess(`Switched to ${nextUser.name}`);
+    } catch (err: any) {
+      toastError(err?.message || 'Failed to switch account');
+      await refreshAccounts();
     }
   };
 
-  const handleLogout = async () => {
-    setUser(null);
-    cacheUser(null);
-    reconnectSocket();
-
+  const handleLogout = async (targetUserId?: string, all = false) => {
     try {
-      await apiRequest('/api/auth/logout', { method: 'POST' });
+      const res = await apiRequest<{ loggedOutAll?: boolean; switchedTo?: User }>('/api/auth/logout', {
+        method: 'POST',
+        body: { userId: targetUserId, all },
+      });
+
+      if (res.switchedTo) {
+        applyActiveUser(res.switchedTo);
+        toastSuccess(`Switched to ${res.switchedTo.name}`);
+        await refreshAccounts();
+        return;
+      }
+
+      if (targetUserId && targetUserId !== user?.id && !all) {
+        toastSuccess('Account signed out');
+        await refreshAccounts();
+        return;
+      }
     } catch (err) {
       console.error('Logout failed:', err);
     }
+
+    applyActiveUser(null);
+    setAccounts([]);
   };
 
   // Global socket room joining
@@ -195,7 +253,16 @@ const App: React.FC = () => {
   return (
     <ErrorBoundary>
       <BrowserRouter>
-        <Layout user={user} onLogout={handleLogout}>
+        <Layout
+          key={user.id || user.email}
+          user={user}
+          accounts={accounts}
+          onSwitchAccount={handleSwitchAccount}
+          onAccountAdded={handleLogin}
+          onLogout={() => handleLogout()}
+          onLogoutAccount={(id) => handleLogout(id)}
+          onLogoutAll={() => handleLogout(undefined, true)}
+        >
           <React.Suspense fallback={<LoadingScreen />}>
             <Routes>
               <Route path="/" element={<PageTitleWrapper title="Dashboard | SBG DAU">{user.role === 'club' ? <ClubDashboard user={user} /> : <AdminDashboard />}</PageTitleWrapper>} />

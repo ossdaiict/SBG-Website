@@ -6,6 +6,8 @@ import {
     Calendar,
     CalendarDays,
     CalendarPlus,
+    Check,
+    ChevronsUpDown,
     ClipboardList,
     FileText,
     Home,
@@ -15,17 +17,20 @@ import {
     MapPin,
     Menu,
     ShieldCheck,
+    UserPlus,
     Users
 } from 'lucide-react';
 import React from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
+import { AddAccountDialog } from '../components/AddAccountDialog';
 import { ChangePasswordModal } from '../components/ChangePasswordModal';
 import { GdgFooterCredit } from '../components/GdgFooterCredit';
 import { Logo } from '../components/Logo';
 import { ThemeToggle } from '../components/theme-toggle';
 import { Avatar, AvatarFallback, AvatarImage } from '../components/ui/avatar';
 import { Button } from '../components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
 import { Sheet, SheetContent, SheetTitle } from '../components/ui/sheet';
 import { getSocket } from '../lib/socket';
 import { User } from '../types';
@@ -33,7 +38,12 @@ import { User } from '../types';
 interface LayoutProps {
   children: React.ReactNode;
   user: User;
+  accounts?: User[];
+  onSwitchAccount?: (userId: string) => Promise<void> | void;
+  onAccountAdded?: (user: User) => void;
   onLogout: () => void;
+  onLogoutAccount?: (userId: string) => void;
+  onLogoutAll?: () => void;
 }
 
 const adminLinks = [
@@ -48,10 +58,122 @@ const adminLinks = [
   { to: '/archives', label: 'Archives', short: 'Archives', icon: Archive },
 ];
 
-const Layout: React.FC<LayoutProps> = ({ children, user, onLogout }) => {
+const Layout: React.FC<LayoutProps> = ({
+  children,
+  user,
+  accounts = [],
+  onSwitchAccount,
+  onAccountAdded,
+  onLogout,
+  onLogoutAccount,
+  onLogoutAll,
+}) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = React.useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = React.useState(false);
+  const [isAddAccountOpen, setIsAddAccountOpen] = React.useState(false);
+  const [isSidebarSwitcherOpen, setIsSidebarSwitcherOpen] = React.useState(false);
+  const [isMobileSwitcherOpen, setIsMobileSwitcherOpen] = React.useState(false);
   const location = useLocation();
+  const navigate = useNavigate();
+
+  const signedInAccounts = accounts.length > 0 ? accounts : [user];
+
+  const handleSelectAccount = async (targetUserId?: string) => {
+    if (!targetUserId || targetUserId === user.id || !onSwitchAccount) return;
+    setIsSidebarSwitcherOpen(false);
+    setIsMobileSwitcherOpen(false);
+    setIsMobileMenuOpen(false);
+    await onSwitchAccount(targetUserId);
+    navigate('/');
+  };
+
+  const handleOpenAddAccount = () => {
+    setIsSidebarSwitcherOpen(false);
+    setIsMobileSwitcherOpen(false);
+    setIsMobileMenuOpen(false);
+    setIsAddAccountOpen(true);
+  };
+
+  const renderAccountMenu = () => (
+    <div className="w-64 p-1.5">
+      <div className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-textMuted">
+        Signed-in Accounts ({signedInAccounts.length})
+      </div>
+      <div className="max-h-60 overflow-y-auto space-y-1">
+        {signedInAccounts.map((acc) => {
+          const isActive = (acc.id && user.id && acc.id === user.id) || acc.email === user.email;
+          return (
+            <div
+              key={acc.id || acc.email}
+              className={cn(
+                "flex items-center gap-2 rounded-lg p-1.5 transition-colors",
+                isActive ? "bg-brand/10" : "hover:bg-hoverSoft"
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => handleSelectAccount(acc.id)}
+                disabled={isActive}
+                className="flex flex-1 min-w-0 items-center gap-2.5 text-left cursor-pointer disabled:cursor-default"
+              >
+                <Avatar className={cn("h-8 w-8 border border-borderSoft shrink-0", acc.logoBg === 'white' ? 'bg-white' : acc.logoBg === 'dark' ? 'bg-slate-900' : 'bg-transparent')}>
+                  <AvatarImage src={acc.logoUrl || ''} alt={acc.name} width={32} height={32} className="object-contain aspect-square" />
+                  <AvatarFallback className="bg-brand text-white font-semibold text-xs flex items-center justify-center">
+                    {acc.name.charAt(0).toUpperCase()}
+                  </AvatarFallback>
+                </Avatar>
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-semibold text-textPrimary truncate">{acc.name}</p>
+                  <p className="text-[10px] text-textMuted truncate">
+                    {acc.role === 'club' ? `Group ${acc.group || '-'}` : 'Administrator'}
+                  </p>
+                </div>
+                {isActive && <Check className="h-3.5 w-3.5 text-brand shrink-0" />}
+              </button>
+              {onLogoutAccount && acc.id && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onLogoutAccount(acc.id!);
+                  }}
+                  title={isActive ? 'Sign out of this account' : 'Remove account'}
+                  aria-label={`Sign out ${acc.name}`}
+                  className="p-1 rounded-md text-textMuted hover:text-error hover:bg-error/10 transition-colors shrink-0 cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-1.5 border-t border-borderSoft pt-1.5 space-y-1">
+        <button
+          type="button"
+          onClick={handleOpenAddAccount}
+          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-brand hover:bg-brand/10 transition-colors cursor-pointer"
+        >
+          <UserPlus className="h-3.5 w-3.5 shrink-0" />
+          <span>Add another account</span>
+        </button>
+        {signedInAccounts.length > 1 && onLogoutAll && (
+          <button
+            type="button"
+            onClick={() => {
+              setIsSidebarSwitcherOpen(false);
+              setIsMobileSwitcherOpen(false);
+              onLogoutAll();
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-error hover:bg-error/10 transition-colors cursor-pointer"
+          >
+            <LogOut className="h-3.5 w-3.5 shrink-0" />
+            <span>Sign out of all accounts</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
   const clubLabel = user.organization_type 
     ? (user.organization_type === 'other' ? 'Club' : user.organization_type.charAt(0).toUpperCase() + user.organization_type.slice(1)) 
     : (user.name.toLowerCase().includes('committee') ? 'Committee' : 'Club');
@@ -163,29 +285,42 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onLogout }) => {
             </div>
           </nav>
 
-          {/* User Card */}
+          {/* User Card / Account Switcher */}
           <motion.div
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4, delay: 0.2 }}
             className="p-2 border-t border-borderSoft"
           >
-            <div className="flex items-center gap-2.5 p-2 rounded-xl hover:bg-hoverSoft transition-colors group">
-               <Avatar className={cn("h-10 w-10 border border-borderSoft shrink-0 shadow-sm transition-all group-hover:border-brand/50 ring-2 ring-brand/10", user.logoBg === 'white' ? 'bg-white' : user.logoBg === 'dark' ? 'bg-slate-900' : 'bg-transparent')}>
-                <AvatarImage src={user.logoUrl || ''} alt={user.name} width={40} height={40} className="object-contain drop-shadow-[0_1px_1px_rgba(0,0,0,0.12)] aspect-square" />
-                <AvatarFallback className="bg-brand text-white font-semibold text-sm flex items-center justify-center">
-                  {user.name.charAt(0).toUpperCase()}
-                </AvatarFallback>
-              </Avatar>
-              <div className="flex-1 min-w-0 pr-1">
-                <p className="text-sm font-semibold text-textPrimary line-clamp-3 leading-snug group-hover:text-brand transition-colors">
-                  {user.name}
-                </p>
-                <p className="text-[11px] text-textMuted dark:text-white/85 truncate mt-0.5">
-                  {user.role === 'club' ? `Group ${user.group}` : 'Administrator'}
-                </p>
-              </div>
-            </div>
+            <Popover open={isSidebarSwitcherOpen} onOpenChange={setIsSidebarSwitcherOpen}>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-hoverSoft transition-colors group text-left cursor-pointer"
+                  aria-label="Switch account"
+                >
+                  <Avatar className={cn("h-10 w-10 border border-borderSoft shrink-0 shadow-sm transition-all group-hover:border-brand/50 ring-2 ring-brand/10", user.logoBg === 'white' ? 'bg-white' : user.logoBg === 'dark' ? 'bg-slate-900' : 'bg-transparent')}>
+                    <AvatarImage src={user.logoUrl || ''} alt={user.name} width={40} height={40} className="object-contain drop-shadow-[0_1px_1px_rgba(0,0,0,0.12)] aspect-square" />
+                    <AvatarFallback className="bg-brand text-white font-semibold text-sm flex items-center justify-center">
+                      {user.name.charAt(0).toUpperCase()}
+                    </AvatarFallback>
+                  </Avatar>
+                  <div className="flex-1 min-w-0 pr-1">
+                    <p className="text-sm font-semibold text-textPrimary line-clamp-2 leading-snug group-hover:text-brand transition-colors">
+                      {user.name}
+                    </p>
+                    <p className="text-[11px] text-textMuted dark:text-white/85 truncate mt-0.5">
+                      {user.role === 'club' ? `Group ${user.group}` : 'Administrator'}
+                      {signedInAccounts.length > 1 ? ` · ${signedInAccounts.length} accounts` : ''}
+                    </p>
+                  </div>
+                  <ChevronsUpDown className="h-4 w-4 text-textMuted shrink-0 group-hover:text-brand transition-colors" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent side="top" align="start" className="p-0 w-auto rounded-xl border-borderSoft bg-popover shadow-xl">
+                {renderAccountMenu()}
+              </PopoverContent>
+            </Popover>
           </motion.div>
         </div>
       </aside>
@@ -254,20 +389,35 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onLogout }) => {
                     </div>
                   </nav>
                   
-                  {/* User info in mobile drawer */}
+                  {/* User info / Account Switcher in mobile drawer */}
                   <div className="p-3 border-t border-borderSoft">
-                    <div className="flex items-center gap-3 p-2 rounded-xl bg-hoverSoft/50">
-                      <Avatar className={cn("h-9 w-9 border border-borderSoft shrink-0 shadow-sm", user.logoBg === 'white' ? 'bg-white' : user.logoBg === 'dark' ? 'bg-slate-900' : 'bg-transparent')}>
-                        <AvatarImage src={user.logoUrl || ''} alt={user.name} width={36} height={36} className="object-contain aspect-square" />
-                        <AvatarFallback className="bg-brand text-white font-semibold text-xs flex items-center justify-center">
-                          {user.name.charAt(0).toUpperCase()}
-                        </AvatarFallback>
-                      </Avatar>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-semibold text-textPrimary truncate">{user.name}</p>
-                        <p className="text-[10px] text-textMuted dark:text-white/85 truncate">{user.role === 'club' ? `Group ${user.group}` : 'Administrator'}</p>
-                      </div>
-                    </div>
+                    <Popover open={isMobileSwitcherOpen} onOpenChange={setIsMobileSwitcherOpen}>
+                      <PopoverTrigger asChild>
+                        <button
+                          type="button"
+                          className="w-full flex items-center gap-3 p-2 rounded-xl bg-hoverSoft/50 hover:bg-hoverSoft transition-colors text-left cursor-pointer"
+                          aria-label="Switch account"
+                        >
+                          <Avatar className={cn("h-9 w-9 border border-borderSoft shrink-0 shadow-sm", user.logoBg === 'white' ? 'bg-white' : user.logoBg === 'dark' ? 'bg-slate-900' : 'bg-transparent')}>
+                            <AvatarImage src={user.logoUrl || ''} alt={user.name} width={36} height={36} className="object-contain aspect-square" />
+                            <AvatarFallback className="bg-brand text-white font-semibold text-xs flex items-center justify-center">
+                              {user.name.charAt(0).toUpperCase()}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-semibold text-textPrimary truncate">{user.name}</p>
+                            <p className="text-[10px] text-textMuted dark:text-white/85 truncate">
+                              {user.role === 'club' ? `Group ${user.group}` : 'Administrator'}
+                              {signedInAccounts.length > 1 ? ` · ${signedInAccounts.length} accounts` : ''}
+                            </p>
+                          </div>
+                          <ChevronsUpDown className="h-4 w-4 text-textMuted shrink-0" />
+                        </button>
+                      </PopoverTrigger>
+                      <PopoverContent side="top" align="start" className="p-0 w-auto rounded-xl border-borderSoft bg-popover shadow-xl z-50">
+                        {renderAccountMenu()}
+                      </PopoverContent>
+                    </Popover>
                   </div>
                 </SheetContent>
               </Sheet>
@@ -360,6 +510,15 @@ const Layout: React.FC<LayoutProps> = ({ children, user, onLogout }) => {
         open={isPasswordModalOpen}
         onOpenChange={setIsPasswordModalOpen}
         userEmail={user.email}
+      />
+
+      <AddAccountDialog
+        open={isAddAccountOpen}
+        onOpenChange={setIsAddAccountOpen}
+        onSuccess={(newUser) => {
+          onAccountAdded?.(newUser);
+          navigate('/');
+        }}
       />
     </div>
   );

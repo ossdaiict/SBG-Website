@@ -217,8 +217,10 @@ const BookSlot: React.FC<BookSlotProps> = ({ currentUser }) => {
       }
     }
 
-    const eventDate = new Date(formData.date);
-    const diffDays = (eventDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24);
+    const eventDate = formData.startTime
+      ? new Date(`${formData.date}T${formData.startTime}:00`)
+      : new Date(formData.date);
+    const diffDays = Math.max(0, (eventDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
 
     let reqDays = 0;
     if (evt.event_type === 'co_curricular') reqDays = 14;
@@ -226,7 +228,7 @@ const BookSlot: React.FC<BookSlotProps> = ({ currentUser }) => {
     else if (evt.event_type === 'closed_club') reqDays = 0;
 
     let timelineWarning = '';
-    if (diffDays < reqDays) {
+    if (reqDays > 0 && diffDays < reqDays) {
       timelineWarning = `Short notice booking (${Math.floor(diffDays)} days). Rule: ${reqDays} days advance notice. This booking will trigger the issue flag and require Admin Approval.`;
     }
 

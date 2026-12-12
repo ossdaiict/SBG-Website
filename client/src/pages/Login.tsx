@@ -242,8 +242,20 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
         toastSuccess('Account created successfully! Signing you in...');
       }
 
-      // 1. Call your custom backend login route instead of Supabase
-      await apiRequest<{ message: string }>('/api/auth/login', {
+      // 1. Call custom backend login route (returns user profile directly)
+      const loginRes = await apiRequest<{
+        message: string;
+        user?: {
+          id: string;
+          email: string;
+          name: string;
+          role: Role;
+          group?: ClubGroupType;
+          clubId?: string;
+          logoUrl: string | null;
+          logoBg: string | null;
+        };
+      }>('/api/auth/login', {
         method: 'POST',
         body: {
           email: values.email,
@@ -251,19 +263,18 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
         },
       });
 
-      // 2. Fetch the profile data (cookie is sent automatically via credentials: include)
-
-      // 3. Fetch the profile data using the new token
-      const userProfile = await apiRequest<{
-        id: string;
-        email: string;
-        name: string;
-        role: Role;
-        group?: ClubGroupType;
-        clubId?: string;
-        logoUrl: string | null;
-        logoBg: string | null;
-      }>('/api/auth/profile');
+      const userProfile =
+        loginRes.user ||
+        (await apiRequest<{
+          id: string;
+          email: string;
+          name: string;
+          role: Role;
+          group?: ClubGroupType;
+          clubId?: string;
+          logoUrl: string | null;
+          logoBg: string | null;
+        }>('/api/auth/profile'));
 
       toastSuccess(`Welcome back, ${userProfile.name}!`);
       
