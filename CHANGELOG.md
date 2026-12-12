@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.4.0](https://github.com/ossdaiict/SBG-Website/compare/v2.3.0...v2.4.0) (2026-12-12)
+
+
+### Features
+
+* add PostgreSQL database connection pool and initial backup sql ([44a43b8](https://github.com/ossdaiict/SBG-Website/commit/44a43b853bd8516908808111e944e6d43ebf3da2))
+* **calendar:** add Google Calendar and iCal export to event details modal ([#47](https://github.com/ossdaiict/SBG-Website/issues/47)) ([#50](https://github.com/ossdaiict/SBG-Website/issues/50)) ([e771f5b](https://github.com/ossdaiict/SBG-Website/commit/e771f5b54d57033e5a1275debfb908e1241abad8))
+* **db:** auto-adapt pool, healthcheck, crons, and scripts across supabase/neon/aiven ([2ee2b37](https://github.com/ossdaiict/SBG-Website/commit/2ee2b37a5747dacf7e9af123c274566d75bca7bf))
+* switch db client to neon serverless over websockets (port 443) ([18153ce](https://github.com/ossdaiict/SBG-Website/commit/18153cee1234bf8e9f0639c25827206dd04fb259))
+
+
+### Bug Fixes
+
+* catch unhandledRejection and uncaughtException to prevent ETIMEDOUT crash on startup ([8875f91](https://github.com/ossdaiict/SBG-Website/commit/8875f9151c05c7413f2131b4c4a3f6406f367d9d))
+* **cron:** destroy sockets immediately after run to prevent dead idle connections ([ed955e6](https://github.com/ossdaiict/SBG-Website/commit/ed955e6dea7f9a53d668bc87297054eda14f5ec8))
+* increase healthcheck timeout to 8s for Neon cold-start latency ([e4298a7](https://github.com/ossdaiict/SBG-Website/commit/e4298a753abc70f0c9b455a35b98a22af01fe982))
+* revert neon changes ([1420e55](https://github.com/ossdaiict/SBG-Website/commit/1420e55c9d9282d35b35e082ea68a3bb6f914fa4))
+
 ## [2.3.0](https://github.com/ossdaiict/SBG-Website/compare/v2.2.0...v2.3.0) (2026-09-15)
 
 
