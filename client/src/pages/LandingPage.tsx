@@ -6,6 +6,8 @@ import {
     ChevronRight,
     Clock,
     Download,
+    LayoutGrid,
+    List,
     MapPin,
     Sparkles,
     Users,
@@ -16,7 +18,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { GdgFooterCredit } from '../components/GdgFooterCredit';
 import { Button } from '../components/ui/button';
 import { apiRequest, type ApiVenue } from '../lib/api';
-import { getISTNow, formatISTDate, formatISTTime } from '../lib/utils';
+import { getISTNow, getISTParts, formatISTDate, formatISTTime } from '../lib/utils';
 import { getSocket, SOCKET_EVENTS } from '../lib/socket';
 
 interface PublicEvent {
@@ -160,6 +162,7 @@ const LandingPage: React.FC = () => {
     const [venues, setVenues] = useState<ApiVenue[]>([]);
     const [selectedEvent, setSelectedEvent] = useState<PublicEvent | null>(null);
     const [selectedDayInfo, setSelectedDayInfo] = useState<{ date: Date; events: PublicEvent[] } | null>(null);
+    const [viewMode, setViewMode] = useState<'grid' | 'agenda'>('grid');
     const [windowWidth, setWindowWidth] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 1200);
 
     useEffect(() => {
@@ -343,6 +346,53 @@ const LandingPage: React.FC = () => {
         }).length;
     }, [events, currentMonth]);
 
+    const currentMonthAgendaGroups = useMemo(() => {
+        const year = currentMonth.getFullYear();
+        const month = currentMonth.getMonth();
+        const startOfMonth = new Date(year, month, 1, 0, 0, 0, 0);
+        const endOfMonth = new Date(year, month + 1, 0, 23, 59, 59, 999);
+
+        const monthEvents = events
+            .filter(event => event.startTime <= endOfMonth && event.endTime >= startOfMonth)
+            .sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
+
+        const nowIST = getISTNow();
+        const tomorrowIST = new Date(nowIST.getFullYear(), nowIST.getMonth(), nowIST.getDate() + 1);
+
+        const groupsMap = new Map<string, {
+            dateKey: string;
+            date: Date;
+            dayShort: string;
+            dayNum: number;
+            relativeTag: 'Today' | 'Tomorrow' | null;
+            events: PublicEvent[];
+        }>();
+
+        for (const event of monthEvents) {
+            const anchorDate = event.startTime < startOfMonth ? startOfMonth : event.startTime;
+            const parts = getISTParts(anchorDate);
+            const dateKey = `${parts.year}-${String(parts.month + 1).padStart(2, '0')}-${String(parts.date).padStart(2, '0')}`;
+
+            if (!groupsMap.has(dateKey)) {
+                const displayDate = new Date(parts.year, parts.month, parts.date);
+                const isTodayIST = isSameDay(displayDate, nowIST);
+                const isTomorrowIST = isSameDay(displayDate, tomorrowIST);
+
+                groupsMap.set(dateKey, {
+                    dateKey,
+                    date: displayDate,
+                    dayShort: formatISTDate(anchorDate, { weekday: 'short' }).toUpperCase(),
+                    dayNum: parts.date,
+                    relativeTag: isTodayIST ? 'Today' : isTomorrowIST ? 'Tomorrow' : null,
+                    events: [],
+                });
+            }
+            groupsMap.get(dateKey)!.events.push(event);
+        }
+
+        return Array.from(groupsMap.values());
+    }, [events, currentMonth]);
+
     const upcomingEvents = useMemo(
         () => {
             const now = new Date();
@@ -455,7 +505,7 @@ const LandingPage: React.FC = () => {
                 >
                     <div className="rounded-2xl border border-borderSoft bg-card/80 backdrop-blur-sm shadow-sm overflow-hidden">
                         {/* Calendar header */}
-                        <div className="flex items-center justify-between px-4 sm:px-6 py-3 border-b border-borderSoft bg-hoverSoft/30">
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-3 border-b border-borderSoft bg-hoverSoft/30">
                             <div className="flex items-center gap-2">
                                 <Button variant="outline" size="sm" onClick={goToday} className="rounded-lg text-xs font-semibold h-8 bg-card shadow-sm">
                                     Today
@@ -474,29 +524,183 @@ const LandingPage: React.FC = () => {
                                 {MONTH_NAMES[currentMonth.getMonth()]} {currentMonth.getFullYear()}
                             </h2>
 
-                            <div className="hidden sm:flex items-center gap-2 text-xs text-textMuted font-medium">
-                                <CalendarIcon size={14} />
-                                {currentMonthEventsCount} {currentMonthEventsCount === 1 ? 'event' : 'events'}
+                            <div className="flex items-center gap-3">
+                                <div className="hidden md:flex items-center gap-1.5 text-xs text-textMuted font-medium">
+                                    <CalendarIcon size={14} />
+                                    <span>{currentMonthEventsCount} {currentMonthEventsCount === 1 ? 'event' : 'events'}</span>
+                                </div>
+
+                                {/* View Mode Toggle */}
+                                <div
+                                    role="group"
+                                    aria-label="Calendar view mode"
+                                    className="inline-flex items-center rounded-lg border border-borderSoft bg-card p-0.5 shadow-sm"
+                                >
+                                    <button
+                                        type="button"
+                                        onClick={() => setViewMode('grid')}
+                                        aria-pressed={viewMode === 'grid'}
+                                        aria-label="Grid view"
+                                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                                            viewMode === 'grid'
+                                                ? 'bg-brand text-white shadow-xs'
+                                                : 'text-textSecondary hover:text-textPrimary hover:bg-hoverSoft/60'
+                                        }`}
+                                    >
+                                        <LayoutGrid size={14} />
+                                        <span className="hidden sm:inline">Grid</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setViewMode('agenda')}
+                                        aria-pressed={viewMode === 'agenda'}
+                                        aria-label="Agenda view"
+                                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                                            viewMode === 'agenda'
+                                                ? 'bg-brand text-white shadow-xs'
+                                                : 'text-textSecondary hover:text-textPrimary hover:bg-hoverSoft/60'
+                                        }`}
+                                    >
+                                        <List size={14} />
+                                        <span className="hidden sm:inline">Agenda</span>
+                                    </button>
+                                </div>
                             </div>
                         </div>
 
-                        {/* Day-of-week headers */}
-                        <div className="grid grid-cols-7 border-b border-borderSoft/30">
-                            {DAY_HEADERS.map(d => (
-                                <div
-                                    key={d}
-                                    className="py-2 text-center text-xs font-bold uppercase tracking-wider text-textSecondary border-r last:border-r-0 border-borderSoft/20"
-                                >
-                                    {d}
+                        {viewMode === 'grid' && (
+                            <>
+                                {/* Day-of-week headers */}
+                                <div className="grid grid-cols-7 border-b border-borderSoft/30">
+                                    {DAY_HEADERS.map(d => (
+                                        <div
+                                            key={d}
+                                            className="py-2 text-center text-xs font-bold uppercase tracking-wider text-textSecondary border-r last:border-r-0 border-borderSoft/20"
+                                        >
+                                            {d}
+                                        </div>
+                                    ))}
                                 </div>
-                            ))}
-                        </div>
+                            </>
+                        )}
 
-                        {/* Calendar grid */}
+                        {/* Calendar body */}
                         {loading ? (
                             <div className="flex items-center justify-center py-32">
                                 <div className="h-8 w-8 border-3 border-brand/30 border-t-brand rounded-full animate-spin" />
                             </div>
+                        ) : viewMode === 'agenda' ? (
+                            currentMonthAgendaGroups.length === 0 ? (
+                                <div className="px-4 sm:px-6 py-16 text-center">
+                                    <CalendarIcon size={40} className="mx-auto text-textMuted/30 mb-3" />
+                                    <p className="text-sm font-semibold text-textPrimary">
+                                        No events scheduled for {MONTH_NAMES[currentMonth.getMonth()]} {currentMonth.getFullYear()}
+                                    </p>
+                                    <p className="text-xs text-textMuted mt-1">
+                                        Use the arrows above to browse other months or switch back to Grid view.
+                                    </p>
+                                    {!isSameDay(new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1), new Date(today.getFullYear(), today.getMonth(), 1)) && (
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={goToday}
+                                            className="mt-4 rounded-lg text-xs font-semibold"
+                                        >
+                                            Back to Current Month
+                                        </Button>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="divide-y divide-borderSoft/30 max-h-[560px] overflow-y-auto">
+                                    {currentMonthAgendaGroups.map(group => (
+                                        <div key={group.dateKey} className="flex flex-col sm:flex-row gap-3 sm:gap-5 px-4 sm:px-6 py-4">
+                                            {/* Left date block */}
+                                            <div className="flex sm:flex-col items-center sm:items-center gap-2 sm:gap-0.5 sm:w-16 shrink-0">
+                                                <span className="text-[11px] font-bold uppercase tracking-wider text-textMuted">
+                                                    {group.dayShort}
+                                                </span>
+                                                <span
+                                                    className={`inline-flex items-center justify-center h-9 w-9 rounded-xl text-base font-bold ${
+                                                        group.relativeTag === 'Today'
+                                                            ? 'bg-brand text-white shadow-sm shadow-brand/25'
+                                                            : 'bg-hoverSoft/70 text-textPrimary'
+                                                    }`}
+                                                >
+                                                    {group.dayNum}
+                                                </span>
+                                                {group.relativeTag && (
+                                                    <span className="text-[10px] font-bold uppercase tracking-wide text-brand sm:mt-1">
+                                                        {group.relativeTag}
+                                                    </span>
+                                                )}
+                                            </div>
+
+                                            {/* Right event cards */}
+                                            <div className="flex-1 space-y-2.5 min-w-0">
+                                                {group.events.map(event => {
+                                                    const c = getColor(event.eventType);
+                                                    const isMultiDay = !isSameDay(event.startTime, event.endTime);
+                                                    const isPast = event.endTime < today;
+
+                                                    return (
+                                                        <button
+                                                            key={`${group.dateKey}-${event.id}`}
+                                                            type="button"
+                                                            onClick={() => setSelectedEvent(event)}
+                                                            className={`w-full text-left rounded-xl p-3.5 border transition-all hover:shadow-sm active:scale-[0.99] cursor-pointer ${c.bg} ${c.border} ${isPast ? 'opacity-70' : ''}`}
+                                                        >
+                                                            <div className="flex items-start justify-between gap-2.5">
+                                                                <div className="min-w-0 flex-1">
+                                                                    <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                                                                        <p className={`text-sm sm:text-base font-bold truncate ${c.text}`}>
+                                                                            {event.eventName}
+                                                                        </p>
+                                                                        {isMultiDay && (
+                                                                            <span className="shrink-0 text-[9px] sm:text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-brand/10 text-brand border border-brand/20">
+                                                                                Multi-Day
+                                                                            </span>
+                                                                        )}
+                                                                        {isPast && (
+                                                                            <span className="shrink-0 text-[9px] sm:text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-hoverSoft text-textMuted border border-borderSoft">
+                                                                                Completed
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+
+                                                                    <p className="text-xs sm:text-sm font-medium text-textSecondary truncate">
+                                                                        {event.clubName}
+                                                                    </p>
+
+                                                                    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-textMuted">
+                                                                        <span className="inline-flex items-center gap-1.5">
+                                                                            <Clock size={12} className="shrink-0" />
+                                                                            {isMultiDay
+                                                                                ? `${formatISTDate(event.startTime, { month: 'short', day: 'numeric' })} ${formatTime(event.startTime)} – ${formatISTDate(event.endTime, { month: 'short', day: 'numeric' })} ${formatTime(event.endTime)}`
+                                                                                : `${formatTime(event.startTime)} – ${formatTime(event.endTime)}`
+                                                                            }
+                                                                        </span>
+                                                                        <span className="inline-flex items-center gap-1.5 truncate">
+                                                                            <MapPin size={12} className="shrink-0" />
+                                                                            <span className="truncate">{event.venueName}</span>
+                                                                        </span>
+                                                                    </div>
+                                                                </div>
+
+                                                                {event.eventType && (
+                                                                    <span className={`shrink-0 text-[10px] sm:text-xs font-semibold px-2 py-1 rounded-lg border bg-card/70 ${c.text} ${c.border}`}>
+                                                                        {formatEventType(event.eventType)}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )
                         ) : (() => {                            // Centralized layout constants — adaptive across mobile, tablet, laptop, and ultra-wide screens
                             const L = {
                                 cellPad:      isMobile ? 0 : isLargeScreen ? 6 : 5,    // no padding on mobile to maximize touch target
