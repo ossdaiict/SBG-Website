@@ -4,6 +4,7 @@ import { db } from '../db';
 import authMiddleware from '../middleware/auth';
 import { getClubForUser } from '../utils/clubAuth';
 import { sendEventReportReminderEmail } from '../services/email';
+import { getPolicySettings } from '../services/policySettings';
 import { syncSingleReport, syncAllReports } from '../services/googleSheetService';
 
 const router = express.Router();
@@ -385,8 +386,9 @@ router.post('/remind/:event_id', authMiddleware, async (req, res) => {
     }
 
     const row = rows[0];
+    const policy = await getPolicySettings();
     const daysSinceEnd = Number(row.days_since_end);
-    const isOverdue = daysSinceEnd > 7;
+    const isOverdue = daysSinceEnd > policy.reportDeadlineDays;
     const result = await sendEventReportReminderEmail(row.email, row.name, { isOverdue, daysSinceEnd, eventId: row.id });
 
     if (!result.sent) {
@@ -426,12 +428,13 @@ router.post('/remind-all', authMiddleware, async (req, res) => {
        ORDER BY COALESCE(e.end_date, e.date) DESC`
     );
 
+    const policy = await getPolicySettings();
     let sentCount = 0;
     let failedCount = 0;
 
     for (const row of rows) {
       const daysSinceEnd = Number(row.days_since_end);
-      const isOverdue = daysSinceEnd > 7;
+      const isOverdue = daysSinceEnd > policy.reportDeadlineDays;
       const result = await sendEventReportReminderEmail(row.email, row.name, { isOverdue, daysSinceEnd, eventId: row.id });
       if (result.sent) {
         sentCount++;

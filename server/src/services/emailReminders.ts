@@ -1,5 +1,6 @@
 import cron from 'node-cron';
 import { db, dbProvider } from '../db';
+import { getPolicySettings } from './policySettings';
 
 export const startCronJobs = () => {
   // Run every day at 10:00 AM IST
@@ -10,6 +11,7 @@ export const startCronJobs = () => {
       const client = await db.connect();
       try {
         await client.query('SET statement_timeout = 10000');
+        const policy = await getPolicySettings();
 
         // Evaluate all dates in Asia/Kolkata (IST) so UTC containers never shift day boundaries
         const query = `
@@ -34,21 +36,21 @@ export const startCronJobs = () => {
             email,
             (today_ist - end_date_ist) AS days_since_end,
             (
-              (today_ist - end_date_ist) > 7
+              (today_ist - end_date_ist) > $1
               OR (
                 EXTRACT(DAY FROM today_ist) = 1
                 AND end_date_ist < DATE_TRUNC('month', today_ist)::DATE
               )
             ) AS is_overdue
           FROM ist_events
-          WHERE (today_ist - end_date_ist) IN (3, 7, 10)
+          WHERE (today_ist - end_date_ist) = ANY($2::int[])
              OR (
                EXTRACT(DAY FROM today_ist) = 1
                AND end_date_ist < DATE_TRUNC('month', today_ist)::DATE
              )
         `;
 
-        const { rows } = await client.query(query);
+        const { rows } = await client.query(query, [policy.reportDeadlineDays, policy.reportReminderDays]);
         const { sendEventReportReminderEmail } = await import('./email');
 
         for (const row of rows) {

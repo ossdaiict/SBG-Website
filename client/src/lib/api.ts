@@ -6,6 +6,7 @@ type ApiOptions = {
   body?: unknown;
   auth?: boolean;
   headers?: Record<string, string>;
+  cache?: RequestCache;
 };
 
 const getApiBaseUrl = () => {
@@ -22,7 +23,7 @@ const getJwtToken = () => {
 };
 
 export const apiRequest = async <T>(path: string, options: ApiOptions = {}): Promise<T> => {
-  const { method = 'GET', body, auth = false, headers = {} } = options;
+  const { method = 'GET', body, auth = false, headers = {}, cache } = options;
   const baseUrl = getApiBaseUrl();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const url = `${baseUrl}${normalizedPath}`;
@@ -46,6 +47,7 @@ export const apiRequest = async <T>(path: string, options: ApiOptions = {}): Pro
       method,
       headers: requestHeaders,
       credentials: 'include', // Automatically send and receive HttpOnly cookies
+      ...(cache ? { cache } : {}),
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch (err) {
@@ -129,7 +131,7 @@ export const mapBooking = (booking: ApiBooking) => {
   return {
     id: booking.id,
     eventName: booking.event_name || '',
-    bookingName: booking.booking_name || booking.event_name || (booking.event_type === 'closed_club' ? 'Club Meeting' : 'Booking'),
+    bookingName: booking.booking_name || booking.event_name || (booking.event_type === 'closed_club' ? 'Internal Meeting' : 'Booking'),
     venueId: booking.venue_id,
     venueName: booking.venues?.name || booking.venue_id,
     clubName: booking.clubs?.name || booking.club_id,

@@ -5,7 +5,8 @@ import { db, withTransaction } from '../db';
 import authMiddleware from '../middleware/auth';
 import { invalidateUserProfileCache } from './auth';
 import { io } from '../server';
-import { CO_CURRICULAR_LIMIT, countCoCurricularBookings, getSemesterRange } from '../services/semesterUtils';
+import { countCoCurricularBookings, getSemesterRange } from '../services/semesterUtils';
+import { getPolicySettings } from '../services/policySettings';
 
 const router = express.Router();
 
@@ -15,7 +16,7 @@ router.get('/venues', async (_req, res) => {
     if (cachedVenues) return res.json(cachedVenues);
 
     const { rows } = await db.query('SELECT id, name, category, capacity, location, is_active FROM venues ORDER BY name ASC');
-    cache.set(CACHE_KEYS.venues, rows);
+    cache.set(CACHE_KEYS.venues, rows, 600);
     return res.json(rows);
   } catch (error: any) {
     return res.status(500).json({ error: error.message });
@@ -63,7 +64,7 @@ router.get('/clubs', async (_req, res) => {
       logo_url: `/api/clubs/${club.id}/logo`
     }));
 
-    cache.set(CACHE_KEYS.clubs, optimizedRows);
+    cache.set(CACHE_KEYS.clubs, optimizedRows, 600);
     return res.json(optimizedRows);
   } catch (error: any) {
     return res.status(500).json({ error: error.message });
@@ -409,9 +410,10 @@ router.get('/bookings/co-curricular-count', authMiddleware, async (req, res) => 
   }
 
   try {
+    const policy = await getPolicySettings();
     const { start, end } = getSemesterRange(new Date());
     const count = await countCoCurricularBookings(clubId, start, end);
-    return res.json({ count, limit: CO_CURRICULAR_LIMIT });
+    return res.json({ count, limit: policy.coCurricularLimit });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }

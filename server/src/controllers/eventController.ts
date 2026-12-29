@@ -2,7 +2,8 @@ import { Request, Response } from 'express';
 import { invalidatePublicBookings } from '../cache';
 import { db, withTransaction } from '../db';
 import { checkPendingEventReports } from '../services/eventReportService';
-import { CO_CURRICULAR_LIMIT, countCoCurricularBookings, getSemesterRange } from '../services/semesterUtils';
+import { countCoCurricularBookings, getSemesterRange } from '../services/semesterUtils';
+import { getPolicySettings } from '../services/policySettings';
 import { getClubForUser } from '../utils/clubAuth';
 
 export const createEvent = async (req: Request, res: Response) => {
@@ -60,12 +61,13 @@ export const createEvent = async (req: Request, res: Response) => {
     }
 
     if (!isAdmin && finalEventType === 'co_curricular') {
+      const policy = await getPolicySettings();
       const start = new Date(date);
       const { start: semStart, end: semEnd } = getSemesterRange(start);
       const count = await countCoCurricularBookings(clubId, semStart, semEnd);
-      if (count >= CO_CURRICULAR_LIMIT) {
+      if (count >= policy.coCurricularLimit) {
         return res.status(400).json({
-          error: `This club has already registered ${CO_CURRICULAR_LIMIT} co-curricular events this semester. The maximum allowed is ${CO_CURRICULAR_LIMIT}.`,
+          error: `This club has already registered ${policy.coCurricularLimit} co-curricular events this semester. The maximum allowed is ${policy.coCurricularLimit}.`,
         });
       }
     }

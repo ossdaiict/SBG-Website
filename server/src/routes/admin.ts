@@ -5,7 +5,8 @@ import { db, withTransaction } from '../db';
 import authMiddleware, { adminOnly } from '../middleware/auth';
 import { io } from '../server';
 import { createNotification } from '../services/notification';
-import { CO_CURRICULAR_LIMIT, countCoCurricularBookings, getSemesterRange } from '../services/semesterUtils';
+import { countCoCurricularBookings, getSemesterRange } from '../services/semesterUtils';
+import { getPolicySettings } from '../services/policySettings';
 
 const router = express.Router();
 
@@ -468,12 +469,13 @@ router.put('/bookings/:id', async (req, res) => {
     const finalEndTime = end_time !== undefined ? end_time : existing.end_time;
 
     if (finalStatus === 'approved' && existing.event_type === 'co_curricular') {
+      const policy = await getPolicySettings();
       const eventDate = new Date(finalStartTime);
       const { start: semStart, end: semEnd } = getSemesterRange(eventDate);
       const count = await countCoCurricularBookings(existing.club_id, semStart, semEnd, id);
-      if (count >= CO_CURRICULAR_LIMIT) {
+      if (count >= policy.coCurricularLimit) {
         await client.query('ROLLBACK');
-        return res.status(400).json({ error: `This club has already booked ${CO_CURRICULAR_LIMIT} co-curricular events.` });
+        return res.status(400).json({ error: `This club has already booked ${policy.coCurricularLimit} co-curricular events.` });
       }
     }
 

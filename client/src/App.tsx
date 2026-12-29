@@ -18,6 +18,7 @@ const ClubDashboard = React.lazy(() => import('./lib/ClubDashboard'));
 const AdminDashboard = React.lazy(() => import('./pages/AdminDashboard'));
 const AdminAnalytics = React.lazy(() => import('./pages/AdminAnalytics'));
 const AdminVenues = React.lazy(() => import('./pages/AdminVenues'));
+const AdminPolicy = React.lazy(() => import('./pages/AdminPolicy'));
 const BookSlot = React.lazy(() => import('./pages/BookSlot'));
 const AdminClubs = React.lazy(() => import('./pages/AdminClubs'));
 const AdminRequests = React.lazy(() => import('./pages/AdminRequests'));
@@ -279,6 +280,7 @@ const App: React.FC = () => {
               <Route path="/admin/event-reports" element={<PageTitleWrapper title="All Reports | SBG DAU">{user.role === 'admin' ? <AdminEventReports /> : <Navigate to="/" replace />}</PageTitleWrapper>} />
               <Route path="/admin/clubs" element={<PageTitleWrapper title="Clubs | SBG DAU">{user.role === 'admin' ? <AdminClubs /> : <Navigate to="/" replace />}</PageTitleWrapper>} />
               <Route path="/admin/venues" element={<PageTitleWrapper title="Venues | SBG DAU">{user.role === 'admin' ? <AdminVenues /> : <Navigate to="/" replace />}</PageTitleWrapper>} />
+              <Route path="/admin/policy" element={<PageTitleWrapper title="Policy & Deadlines | SBG DAU">{user.role === 'admin' ? <AdminPolicy /> : <Navigate to="/" replace />}</PageTitleWrapper>} />
               <Route path="/admin/analytics" element={<PageTitleWrapper title="Analytics | SBG DAU">{user.role === 'admin' ? <AdminAnalytics /> : <Navigate to="/" replace />}</PageTitleWrapper>} />
               <Route path="/archives" element={<PageTitleWrapper title="Archives | SBG DAU"><Archives /></PageTitleWrapper>} />
 
