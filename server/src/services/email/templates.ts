@@ -90,16 +90,13 @@ export function renderEmailLayout({ preheader, heading, bodyHtml, footerNote }: 
                 <p style="margin:0 0 6px 0; font-size: 13px; line-height: 20px; color:${MUTED_COLOR};">
                   ${safeFooter}
                 </p>
-                <p style="margin:0; font-size: 13px; line-height: 20px; color:${MUTED_COLOR};">
-                  &mdash; SBG Team
-                </p>
               </td>
             </tr>
-
           </table>
         </td>
       </tr>
     </table>
+    <span style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">Ref: ${Date.now()}-${Math.random().toString(36).slice(2, 8)}</span>
   </body>
 </html>`;
 }
