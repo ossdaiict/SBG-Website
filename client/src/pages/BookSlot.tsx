@@ -1248,6 +1248,11 @@ const BookSlot: React.FC<BookSlotProps> = ({ currentUser }) => {
                               )}>
                                 {v.name}
                               </span>
+                              {v.capacity != null && (
+                                <span className="text-[11px] font-medium text-textMuted shrink-0">
+                                  Cap: {v.capacity}
+                                </span>
+                              )}
                               {busyVenueIds.includes(v.id) ? (
                                 <span className="text-[10px] font-black text-error uppercase tracking-tighter ml-2">Busy</span>
                               ) : (
@@ -1292,6 +1297,11 @@ const BookSlot: React.FC<BookSlotProps> = ({ currentUser }) => {
                               )}>
                                 {v.name}
                               </span>
+                              {v.capacity != null && (
+                                <span className="text-[11px] font-medium text-textMuted shrink-0">
+                                  Cap: {v.capacity}
+                                </span>
+                              )}
                               {busyVenueIds.includes(v.id) ? (
                                 <span className="text-[10px] font-black text-error uppercase tracking-tighter ml-2">Busy</span>
                               ) : (

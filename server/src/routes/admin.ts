@@ -994,6 +994,29 @@ router.post('/venues', async (req, res) => {
   }
 });
 
+router.patch('/venues/bulk-status', async (req, res) => {
+  const { venue_ids, is_active } = req.body || {};
+  if (!Array.isArray(venue_ids) || venue_ids.length === 0 || typeof is_active !== 'boolean') {
+    return res.status(400).json({ error: 'venue_ids array and boolean is_active are required' });
+  }
+
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!venue_ids.every((id: unknown) => typeof id === 'string' && uuidRegex.test(id))) {
+    return res.status(400).json({ error: 'Invalid venue ID format' });
+  }
+
+  try {
+    const { rows } = await db.query(
+      'UPDATE venues SET is_active = $1 WHERE id = ANY($2::uuid[]) RETURNING *',
+      [is_active, venue_ids]
+    );
+    invalidateVenues();
+    return res.json({ updatedCount: rows.length, venues: rows });
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
 router.patch('/venues/:id', async (req, res) => {
   const { id } = req.params;
   const { name, category, capacity, location, is_active } = req.body;
