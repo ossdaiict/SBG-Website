@@ -102,6 +102,9 @@ router.post('/', authMiddleware, async (req, res) => {
     if (!['open_all', 'co_curricular'].includes(eventData.event_type)) {
       return res.status(400).json({ error: 'Reports are only applicable for Open All or Co-Curricular events' });
     }
+    if (eventData.event_type === 'co_curricular' && !String(participants_sheet_link ?? '').trim()) {
+      return res.status(400).json({ error: 'Participants sheet link is required for Co-Curricular events' });
+    }
 
     // Must be in the past
     // Using current date on server to check if event has passed
@@ -188,11 +191,17 @@ router.put('/:id', authMiddleware, async (req, res) => {
 
     // Verify report belongs to club
     const reportQuery = await db.query(
-      `SELECT id FROM event_reports WHERE id = $1 AND club_id = $2`,
+      `SELECT er.id, e.event_type
+       FROM event_reports er
+       JOIN events e ON er.event_id = e.id
+       WHERE er.id = $1 AND er.club_id = $2`,
       [id, club.id]
     );
     if (reportQuery.rows.length === 0) {
       return res.status(404).json({ error: 'Report not found or belongs to another club' });
+    }
+    if (reportQuery.rows[0].event_type === 'co_curricular' && !String(participants_sheet_link ?? '').trim()) {
+      return res.status(400).json({ error: 'Participants sheet link is required for Co-Curricular events' });
     }
 
     const { rows } = await db.query(
