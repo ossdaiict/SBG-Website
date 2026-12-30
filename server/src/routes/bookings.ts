@@ -6,6 +6,7 @@ import authMiddleware from '../middleware/auth';
 import { invalidateUserProfileCache } from './auth';
 import { io } from '../server';
 import { CO_CURRICULAR_LIMIT, countCoCurricularBookings, getSemesterRange } from '../services/semesterUtils';
+import { isValidClubLogoUrl, isValidHttpUrl, parseSafeImageDataUri } from '../utils/validation';
 
 const router = express.Router();
 
@@ -31,20 +32,30 @@ router.get('/clubs/:id/logo', async (req, res) => {
       return res.status(404).send('Not found');
     }
 
-    const dataUri = rows[0].logo_url;
-    // If it is a Base64 data URI, parse it and serve as a real image
-    if (dataUri.startsWith('data:')) {
-      const matches = dataUri.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
-      if (matches && matches.length === 3) {
-        const buffer = Buffer.from(matches[2], 'base64');
-        res.set('Content-Type', matches[1]);
-        res.set('Cache-Control', 'public, max-age=86400'); // Cache in browser for 1 day
-        return res.send(buffer);
-      }
+    const rawLogoUrl = typeof rows[0].logo_url === 'string' ? rows[0].logo_url.trim() : '';
+    if (!rawLogoUrl) {
+      return res.status(404).send('Not found');
     }
-    
-    // If it's just a regular URL, redirect to it
-    return res.redirect(dataUri);
+
+    // Serve only safe raster base64 data URIs (reject SVG/scripted data URIs)
+    if (rawLogoUrl.toLowerCase().startsWith('data:')) {
+      const parsedDataUri = parseSafeImageDataUri(rawLogoUrl);
+      if (!parsedDataUri) {
+        return res.status(400).send('Invalid logo data URI');
+      }
+      const buffer = Buffer.from(parsedDataUri.base64, 'base64');
+      res.set('Content-Type', parsedDataUri.mimeType);
+      res.set('X-Content-Type-Options', 'nosniff');
+      res.set('Cache-Control', 'public, max-age=86400'); // Cache in browser for 1 day
+      return res.send(buffer);
+    }
+
+    // Only redirect to validated http:// or https:// URLs
+    if (!isValidHttpUrl(rawLogoUrl)) {
+      return res.status(400).send('Invalid logo URL');
+    }
+
+    return res.redirect(rawLogoUrl);
   } catch (error: any) {
     return res.status(500).send('Internal Error');
   }
@@ -143,6 +154,19 @@ router.patch('/clubs/my-club', authMiddleware, async (req, res) => {
 
   const { description, key_activities, linkedin_url, instagram_url, youtube_url, website_url, logo_url, member_tag, logo_bg } = req.body;
 
+  let normalizedLogoUrl: string | null | undefined = undefined;
+  if (logo_url !== undefined) {
+    if (logo_url === null || logo_url === '') {
+      normalizedLogoUrl = null;
+    } else if (typeof logo_url !== 'string' || !isValidClubLogoUrl(logo_url)) {
+      return res.status(400).json({
+        error: 'Invalid logo_url. Must be an http(s):// URL or a PNG, JPEG, WebP, or GIF base64 data URI.',
+      });
+    } else {
+      normalizedLogoUrl = logo_url.trim();
+    }
+  }
+
   try {
     const clubResult = await db.query(
       'SELECT id FROM clubs WHERE email = $1 LIMIT 1',
@@ -166,7 +190,7 @@ router.patch('/clubs/my-club', authMiddleware, async (req, res) => {
       instagram_url,
       youtube_url,
       website_url,
-      logo_url,
+      logo_url: normalizedLogoUrl,
       member_tag,
       logo_bg
     };
