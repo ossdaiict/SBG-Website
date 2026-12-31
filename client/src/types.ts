@@ -97,3 +97,28 @@ export interface GroupedBooking extends Omit<Booking, 'id' | 'venueId' | 'status
   issueFlag?: string | null;
   permissionsLink?: string | null;
 }
+
+export interface CommitteeUpdate {
+  id: string;
+  club_id: string;
+  committee_name: string;
+  committee_logo_url?: string | null;
+  committee_logo_bg?: string | null;
+  title: string;
+  content: string;
+  attachment_url?: string | null;
+  attachment_name?: string | null;
+  attachment_type?: 'image' | 'file' | null;
+  tenure_label?: string | null;
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CommitteeOption {
+  id: string;
+  name: string;
+  logo_url?: string | null;
+  logo_bg?: string | null;
+  organization_type?: string | null;
+}
