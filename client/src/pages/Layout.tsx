@@ -15,6 +15,7 @@ import {
     ListTodo,
     LogOut,
     MapPin,
+    Megaphone,
     Menu,
     ShieldCheck,
     UserPlus,
@@ -55,6 +56,7 @@ const adminLinks = [
   { to: '/admin/venues', label: 'Venues', short: 'Venues', icon: MapPin },
   { to: '/members', label: 'Members', short: 'Members', icon: Users },
   { to: '/admin/analytics', label: 'Analytics', short: 'Stats', icon: BarChart3 },
+  { to: '/manage-updates', label: 'Committee Updates', short: 'Updates', icon: Megaphone },
   { to: '/archives', label: 'Archives', short: 'Archives', icon: Archive },
 ];
 
@@ -178,6 +180,11 @@ const Layout: React.FC<LayoutProps> = ({
     ? (user.organization_type === 'other' ? 'Club' : user.organization_type.charAt(0).toUpperCase() + user.organization_type.slice(1)) 
     : (user.name.toLowerCase().includes('committee') ? 'Committee' : 'Club');
 
+  const isCommitteeAccount =
+    user.role === 'club' &&
+    (user.organization_type?.toLowerCase() === 'committee' ||
+      user.name.toLowerCase().includes('committee'));
+
   const links = user.role === 'club'
     ? [
         { to: '/', label: `${clubLabel} Portal`, short: 'Home', icon: Home, end: true },
@@ -185,6 +192,12 @@ const Layout: React.FC<LayoutProps> = ({
         { to: '/my-bookings', label: 'My Bookings', short: 'Bookings', icon: ListTodo },
         { to: '/manage-events', label: 'Manage Events', short: 'Events', icon: Calendar },
         { to: '/event-reports', label: 'Event Reports', short: 'Reports', icon: FileText },
+        {
+          to: isCommitteeAccount ? '/manage-updates' : '/committee-updates',
+          label: 'Committee Updates',
+          short: 'Updates',
+          icon: Megaphone,
+        },
         { to: '/members', label: 'Members', short: 'Members', icon: Users },
         { to: '/archives', label: 'Archives', short: 'Archives', icon: Archive },
         { to: '/policy', label: 'Policy', short: 'Policy', icon: FileText },
