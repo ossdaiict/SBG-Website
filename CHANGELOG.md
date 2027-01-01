@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.5.0](https://github.com/ossdaiict/SBG-Website/compare/v2.4.0...v2.5.0) (2027-01-01)
+
+
+### Features
+
+* fix mailing issues and update event booking policy features ([#58](https://github.com/ossdaiict/SBG-Website/issues/58)) ([5288ffc](https://github.com/ossdaiict/SBG-Website/commit/5288ffc55d11e8347f6b16dc8db7aee8b878fd58))
+
+
+### Bug Fixes
+
+* **security:** validate club logo_url protocol and image MIME type ([#54](https://github.com/ossdaiict/SBG-Website/issues/54)) ([#55](https://github.com/ossdaiict/SBG-Website/issues/55)) ([9090f16](https://github.com/ossdaiict/SBG-Website/commit/9090f166fd3d8e9013d23ec9940a5bb368d4def1))
+
 ## [2.4.0](https://github.com/ossdaiict/SBG-Website/compare/v2.3.0...v2.4.0) (2026-12-12)
 
 
