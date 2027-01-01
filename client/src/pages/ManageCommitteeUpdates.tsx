@@ -7,7 +7,6 @@ import {
   Megaphone,
   Pencil,
   Plus,
-  Trash2,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -36,6 +35,16 @@ import { getSocket, SOCKET_EVENTS } from '../lib/socket';
 import { toastError, toastSuccess } from '../lib/toast';
 import type { CommitteeOption, CommitteeUpdate, User } from '../types';
 
+const EDIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
+
+function getRemainingEditMinutes(createdAtIso: string, nowMs: number): number {
+  const createdMs = new Date(createdAtIso).getTime();
+  if (Number.isNaN(createdMs)) return 0;
+  const remainingMs = EDIT_WINDOW_MS - (nowMs - createdMs);
+  if (remainingMs <= 0) return 0;
+  return Math.ceil(remainingMs / 60_000);
+}
+
 function formatISTDateTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
@@ -48,13 +57,6 @@ function formatISTDateTime(iso: string): string {
     minute: '2-digit',
     hour12: true,
   });
-}
-
-function getOrgBadgeLabel(orgType?: string | null, name?: string | null): string {
-  const type = orgType?.toLowerCase() || '';
-  if (type === 'other') return 'SBG / Official';
-  if (type === 'club' && !(name || '').toLowerCase().includes('committee')) return 'Club';
-  return 'Committee';
 }
 
 interface ManageCommitteeUpdatesProps {
@@ -72,9 +74,13 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingUpdate, setEditingUpdate] = useState<CommitteeUpdate | null>(null);
-  const [deletingUpdate, setDeletingUpdate] = useState<CommitteeUpdate | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Form state (link-only attachments to keep DB storage lean)
   const [selectedClubId, setSelectedClubId] = useState('');
@@ -227,23 +233,6 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
     }
   };
 
-  const handleDelete = async () => {
-    if (!deletingUpdate) return;
-    setIsDeleting(true);
-    try {
-      await apiRequest(`/api/committee-updates/${deletingUpdate.id}`, {
-        method: 'DELETE',
-      });
-      toastSuccess('Committee update deleted');
-      setDeletingUpdate(null);
-      await loadUpdates();
-    } catch (err: any) {
-      toastError(err?.message || 'Failed to delete update');
-    } finally {
-      setIsDeleting(false);
-    }
-  };
-
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -255,7 +244,7 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
           </h1>
           <p className="mt-1 text-sm text-textSecondary">
             {isAdmin
-              ? 'Publish, review, or remove student-facing updates from committees, SBG, and EC. Updates older than 1 year are automatically cleared.'
+              ? 'Publish and review student-facing updates from committees, SBG, and EC. Updates can only be edited within 10 minutes of posting and are automatically cleared after 1 year.'
               : 'Share ongoing work, progress, meeting takeaways, and important developments with students.'}
           </p>
         </div>
@@ -263,7 +252,7 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
         <Button
           onClick={openCreateDialog}
           disabled={isAdmin && committees.length === 0}
-          className="rounded-xl bg-brand hover:bg-brand/90 text-white cursor-pointer shrink-0"
+          className="w-full sm:w-auto h-11 sm:h-10 rounded-xl bg-brand hover:bg-brand/90 text-white cursor-pointer shrink-0 justify-center"
         >
           <Plus className="h-4 w-4 mr-2" />
           Publish Update
@@ -283,7 +272,7 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
       {/* Controls: View toggle (committees) + Committee filter dropdown */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         {!isAdmin ? (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <Button
               type="button"
               size="sm"
@@ -291,8 +280,8 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
               onClick={() => setViewMode('all')}
               className={
                 viewMode === 'all'
-                  ? 'rounded-full bg-brand text-white hover:bg-brand/90 cursor-pointer'
-                  : 'rounded-full border-borderSoft cursor-pointer'
+                  ? 'flex-1 sm:flex-initial justify-center h-9 rounded-full bg-brand text-white hover:bg-brand/90 cursor-pointer'
+                  : 'flex-1 sm:flex-initial justify-center h-9 rounded-full border-borderSoft cursor-pointer'
               }
             >
               All Updates ({allUpdates.length})
@@ -304,8 +293,8 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
               onClick={() => setViewMode('mine')}
               className={
                 viewMode === 'mine'
-                  ? 'rounded-full bg-brand text-white hover:bg-brand/90 cursor-pointer'
-                  : 'rounded-full border-borderSoft cursor-pointer'
+                  ? 'flex-1 sm:flex-initial justify-center h-9 rounded-full bg-brand text-white hover:bg-brand/90 cursor-pointer'
+                  : 'flex-1 sm:flex-initial justify-center h-9 rounded-full border-borderSoft cursor-pointer'
               }
             >
               My Committee ({myUpdates.length})
@@ -384,7 +373,7 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
           {updates.map((item) => (
             <div
               key={item.id}
-              className="rounded-2xl border border-borderSoft bg-card p-5 shadow-sm hover:border-brand/30 transition-colors"
+              className="rounded-2xl border border-borderSoft bg-card p-4 sm:p-5 shadow-sm hover:border-brand/30 transition-colors overflow-hidden"
             >
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
@@ -395,17 +384,14 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
                     >
                       {item.committee_name}
                     </Badge>
-                    <span className="text-[10px] font-semibold uppercase tracking-wide text-textMuted">
-                      {getOrgBadgeLabel(item.committee_organization_type, item.committee_name)}
-                    </span>
                     <span className="inline-flex items-center gap-1 text-xs text-textMuted">
                       <CalendarClock className="h-3.5 w-3.5" />
                       {formatISTDateTime(item.created_at)} IST
                       {item.tenure_label && <span>· {item.tenure_label}</span>}
                     </span>
                   </div>
-                  <h2 className="text-lg font-bold text-textPrimary leading-snug">{item.title}</h2>
-                  <p className="mt-2 text-sm text-textSecondary whitespace-pre-line leading-relaxed">
+                  <h2 className="text-base sm:text-lg font-bold text-textPrimary leading-snug break-words">{item.title}</h2>
+                  <p className="mt-2 text-sm text-textSecondary whitespace-pre-line leading-relaxed break-words">
                     {item.content}
                   </p>
 
@@ -425,40 +411,35 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
                         href={item.attachment_url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-2 rounded-lg border border-borderSoft bg-hoverSoft/50 px-3 py-1.5 text-xs font-medium text-textPrimary hover:bg-hoverSoft"
+                        className="inline-flex w-full sm:w-auto max-w-full items-center gap-2 rounded-lg border border-borderSoft bg-hoverSoft/50 px-3 py-2 sm:py-1.5 text-xs font-medium text-textPrimary hover:bg-hoverSoft"
                       >
-                        <FileText className="h-3.5 w-3.5 text-brand" />
-                        <span>{item.attachment_name || 'Attached link'}</span>
-                        <ExternalLink className="h-3 w-3 text-textMuted" />
+                        <FileText className="h-3.5 w-3.5 text-brand shrink-0" />
+                        <span className="truncate min-w-0 flex-1">{item.attachment_name || 'Attached link'}</span>
+                        <ExternalLink className="h-3 w-3 text-textMuted shrink-0" />
                       </a>
                     </div>
                   )}
                 </div>
 
-                {(isAdmin || managedIds.has(item.id)) && (
-                  <div className="flex items-center gap-2 shrink-0">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => openEditDialog(item)}
-                      className="rounded-lg border-borderSoft cursor-pointer"
-                    >
-                      <Pencil className="h-3.5 w-3.5 mr-1.5" />
-                      Edit
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setDeletingUpdate(item)}
-                      className="rounded-lg border-borderSoft text-error hover:text-error hover:bg-error/10 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5 mr-1.5" />
-                      Delete
-                    </Button>
-                  </div>
-                )}
+                {(isAdmin || managedIds.has(item.id)) && (() => {
+                  const remainingEditMin = getRemainingEditMinutes(item.created_at, nowMs);
+                  if (remainingEditMin <= 0) return null;
+                  return (
+                    <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openEditDialog(item)}
+                        title={`Editable for ~${remainingEditMin} more minute${remainingEditMin === 1 ? '' : 's'}`}
+                        className="w-full sm:w-auto justify-center h-9 rounded-lg border-borderSoft cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5 mr-1.5" />
+                        Edit ({remainingEditMin}m)
+                      </Button>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           ))}
@@ -475,11 +456,11 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
           }
         }}
       >
-        <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto bg-card border-borderSoft">
+        <DialogContent className="w-[95vw] sm:max-w-xl max-h-[90dvh] overflow-y-auto bg-card border-borderSoft rounded-2xl p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>{editingUpdate ? 'Edit Committee Update' : 'Publish Committee Update'}</DialogTitle>
             <DialogDescription>
-              Updates appear publicly to all students, committees, and admins. Updates older than 1 year are automatically deleted.
+              Updates appear publicly to all students, committees, and admins. You can edit an update within 10 minutes of posting; updates older than 1 year are automatically deleted.
             </DialogDescription>
           </DialogHeader>
 
@@ -560,12 +541,9 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
                 maxLength={255}
                 className="rounded-xl"
               />
-              <p className="text-[11px] text-textMuted">
-                Only external <code>http(s)</code> links are supported (e.g., Google Drive PDF or hosted image URL). Direct file uploads are disabled to stay within our 1 GB database limit.
-              </p>
             </div>
 
-            <DialogFooter className="pt-2">
+            <DialogFooter className="pt-2 flex flex-col-reverse sm:flex-row gap-2 sm:gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -573,14 +551,14 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
                   setIsDialogOpen(false);
                   resetForm();
                 }}
-                className="rounded-xl cursor-pointer"
+                className="w-full sm:w-auto h-11 sm:h-10 rounded-xl cursor-pointer"
               >
                 Cancel
               </Button>
               <Button
                 type="submit"
                 disabled={isSaving}
-                className="rounded-xl bg-brand hover:bg-brand/90 text-white cursor-pointer"
+                className="w-full sm:w-auto h-11 sm:h-10 rounded-xl bg-brand hover:bg-brand/90 text-white cursor-pointer"
               >
                 {isSaving
                   ? 'Saving...'
@@ -590,37 +568,6 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
               </Button>
             </DialogFooter>
           </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Delete Confirmation */}
-      <Dialog open={Boolean(deletingUpdate)} onOpenChange={(open) => !open && setDeletingUpdate(null)}>
-        <DialogContent className="max-w-md bg-card border-borderSoft">
-          <DialogHeader>
-            <DialogTitle>Delete Update?</DialogTitle>
-            <DialogDescription>
-              This will remove &ldquo;{deletingUpdate?.title}&rdquo; from the public Committee Updates feed (it remains archived in logs until the 1-year auto-cleanup).
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setDeletingUpdate(null)}
-              className="rounded-xl cursor-pointer"
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={isDeleting}
-              className="rounded-xl cursor-pointer"
-            >
-              {isDeleting ? 'Deleting...' : 'Delete'}
-            </Button>
-          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
