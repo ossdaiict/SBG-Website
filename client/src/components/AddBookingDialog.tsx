@@ -182,7 +182,7 @@ const AddBookingDialog: React.FC<Props> = ({
       return;
     }
     if (!selectedEventId && !isMeeting) {
-      setError("Please select an existing event or mark as a club meeting");
+      setError("Please select an existing event or mark as a internal meeting");
       return;
     }
     if (selectedVenues.length === 0) {
@@ -474,7 +474,7 @@ const AddBookingDialog: React.FC<Props> = ({
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-semibold text-textPrimary">
-                    This is a club meeting
+                    This is a internal meeting
                   </p>
                 </div>
                 {isMeeting && (

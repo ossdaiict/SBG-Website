@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import {
     APPROVAL_MAIL,
     approvalTransporter,
@@ -219,19 +220,45 @@ export async function sendBookingCancelledEmailToClub(
 }
 
 /**
- * Send an event report reminder to the club.
+ * Send an event report reminder (or overdue deadline-missed notice) to the club.
  */
 export async function sendEventReportReminderEmail(
   clubEmail: string,
-  eventName: string
+  eventName: string,
+  options?: { isOverdue?: boolean; daysSinceEnd?: number; eventId?: string }
 ): Promise<{ sent: boolean; error?: string }> {
-  if (!isReminderConfigured()) return { sent: false };
+  if (!isReminderConfigured()) {
+    return { sent: false, error: 'Reminder SMTP is not configured' };
+  }
 
-  const subject = 'Event Report Reminder - SBG Team';
+  const isOverdue = Boolean(options?.isOverdue);
+  const eventId = options?.eventId;
 
-  const bodyHtml = `
+  const subject = isOverdue
+    ? `Re: Event Report Reminder: ${eventName}`
+    : `Event Report Reminder: ${eventName}`;
+
+  const heading = isOverdue ? 'Event Report Overdue' : 'Event Report Reminder';
+  const preheader = isOverdue
+    ? `Action required: Event report is overdue for ${eventName}`
+    : `Reminder: submit your event report for ${eventName}`;
+
+  const bodyHtml = isOverdue
+    ? `
     <p style="margin:0 0 16px 0;">
-      This is a friendly reminder to submit the event report for your recent event.
+      The event report for your event is <strong>overdue</strong>.
+    </p>
+    ${detailsCard(
+      detailRow('Event', eventName) +
+        detailRow('Status', 'Overdue')
+    )}
+    <p style="margin:16px 0 0 0; font-size: 14px; color:${MUTED_COLOR};">
+      Please submit your event report immediately to avoid further escalation.
+    </p>
+  `
+    : `
+    <p style="margin:0 0 16px 0;">
+      This is a gentle reminder to submit the event report for your recent event.
     </p>
     ${detailsCard(detailRow('Event', eventName))}
     <p style="margin:16px 0 0 0; font-size: 14px; color:${MUTED_COLOR};">
@@ -240,17 +267,26 @@ export async function sendEventReportReminderEmail(
   `;
 
   const messageHtml = renderEmailLayout({
-    preheader: `Reminder: submit your event report for ${eventName}`,
-    heading: 'Event Report Reminder',
+    preheader,
+    heading,
     bodyHtml,
   });
 
   try {
+    const threadRef = eventId ? `<event-report-${eventId}@sbg.dau.ac.in>` : undefined;
     await reminderTransporter.sendMail({
       from: EVENT_REMINDER_MAIL,
       to: clubEmail,
       subject: subject,
       html: messageHtml,
+      headers: {
+        'X-Entity-Ref-ID': randomUUID(),
+        ...(threadRef
+          ? isOverdue
+            ? { 'In-Reply-To': threadRef, References: threadRef }
+            : { References: threadRef }
+          : {}),
+      },
     });
     return { sent: true };
   } catch (err) {
@@ -362,6 +398,29 @@ export async function sendPendingBookingEmailToAdmin(
   }
 }
 
+function venueList(venues: string[], tone: 'success' | 'danger'): string {
+  if (venues.length === 0) return '';
+  const color = tone === 'success' ? SUCCESS_COLOR : DANGER_COLOR;
+  const bg = tone === 'success' ? SUCCESS_BG : DANGER_BG;
+  const label = tone === 'success' ? 'Approved Venues' : 'Rejected Venues';
+  const items = venues
+    .map(
+      (v) => `
+      <tr>
+        <td style="padding: 8px 12px; font-size: 14px; color:${TEXT_COLOR};">${escapeHtml(v)}</td>
+      </tr>`
+    )
+    .join('');
+
+  return `
+    <p style="margin: 20px 0 8px 0; font-size: 13px; font-weight: 600; color:${color}; text-transform: uppercase; letter-spacing: 0.4px;">
+      ${label}
+    </p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:${bg}; border: 1px solid ${BORDER_COLOR}; border-radius: 8px; overflow:hidden;">
+      ${items}
+    </table>`;
+}
+
 /**
  * Send a bulk booking processed email to the club.
  */
@@ -377,29 +436,6 @@ export async function sendBulkBookingProcessedEmail(
   if (!isApprovalConfigured()) return { sent: false };
 
   const subject = 'Booking Processed - SBG Team';
-
-  function venueList(venues: string[], tone: 'success' | 'danger'): string {
-    if (venues.length === 0) return '';
-    const color = tone === 'success' ? SUCCESS_COLOR : DANGER_COLOR;
-    const bg = tone === 'success' ? SUCCESS_BG : DANGER_BG;
-    const label = tone === 'success' ? 'Approved Venues' : 'Rejected Venues';
-    const items = venues
-      .map(
-        (v) => `
-        <tr>
-          <td style="padding: 8px 12px; font-size: 14px; color:${TEXT_COLOR};">${escapeHtml(v)}</td>
-        </tr>`
-      )
-      .join('');
-
-    return `
-      <p style="margin: 20px 0 8px 0; font-size: 13px; font-weight: 600; color:${color}; text-transform: uppercase; letter-spacing: 0.4px;">
-        ${label}
-      </p>
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:${bg}; border: 1px solid ${BORDER_COLOR}; border-radius: 8px; overflow:hidden;">
-        ${items}
-      </table>`;
-  }
 
   const bodyHtml = `
     <p style="margin:0 0 12px 0;">Your booking request has been processed by the admin.</p>

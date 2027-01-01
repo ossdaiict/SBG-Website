@@ -481,7 +481,7 @@ const AdminDashboard: React.FC = () => {
         </div>
       </div>
 
-      {error ? (
+      {error && (
         <div className="px-1 sm:px-4">
           <Alert variant="destructive" className="rounded-xl">
             <AlertTriangle size={16} />
@@ -493,7 +493,9 @@ const AdminDashboard: React.FC = () => {
             </Button>
           </Alert>
         </div>
-      ) : isLoading ? (
+      )}
+
+      {!error && isLoading && (
         <div className="space-y-6 sm:space-y-8 px-1 sm:px-4">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 w-full">
             {[1, 2, 3, 4].map(i => (
@@ -503,7 +505,9 @@ const AdminDashboard: React.FC = () => {
           <Skeleton className="h-[400px] w-full rounded-2xl" />
           <Skeleton className="h-48 w-full rounded-2xl" />
         </div>
-      ) : (
+      )}
+
+      {!error && !isLoading && (
         <>
           {/* Mini Stats Grid */}
       <div
@@ -656,7 +660,7 @@ const AdminDashboard: React.FC = () => {
                               <div className="flex min-w-0 items-start justify-between gap-2">
                                 <div className="min-w-0 flex-1">
                                   <div className="mb-1 break-words text-sm font-semibold text-textPrimary">
-                                    {event.bookingName || event.eventName || (event.eventType === 'closed_club' ? 'Club Meeting' : 'Booking')}
+                                    {event.bookingName || event.eventName || (event.eventType === 'closed_club' ? 'Internal Meeting' : 'Booking')}
                                   </div>
 
                                   {event.eventName &&
@@ -816,7 +820,7 @@ const AdminDashboard: React.FC = () => {
                           </Badge>
                         </div>
                         <h3 className="text-base sm:text-lg font-medium text-foreground">
-                          {req.bookingName || req.eventName || (req.eventType === 'closed_club' ? 'Club Meeting' : 'Booking')}
+                          {req.bookingName || req.eventName || (req.eventType === 'closed_club' ? 'Internal Meeting' : 'Booking')}
                         </h3>
                         {req.eventName &&
                         req.bookingName &&

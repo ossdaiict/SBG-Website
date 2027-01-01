@@ -52,9 +52,20 @@ export default function EventReports() {
     fetchData();
   }, []);
 
+  const activeEventType = selectedEventId
+    ? pending.find((p) => p.id === selectedEventId)?.event_type
+    : editingReportId
+      ? submitted.find((s) => s.id === editingReportId)?.event_type
+      : undefined;
+  const isParticipantsRequired = activeEventType === 'co_curricular';
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedEventId && !editingReportId) return;
+    if (isParticipantsRequired && !form.participants_sheet_link.trim()) {
+      toastError('Participants sheet link is required for Co-Curricular events');
+      return;
+    }
 
     try {
       if (editingReportId) {
@@ -135,7 +146,7 @@ export default function EventReports() {
         <div className="min-w-0">
           <motion.h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-textPrimary tracking-tighter">Event Reports</motion.h1>
           <p className="text-textSecondary mt-2 sm:mt-3 text-sm sm:text-base font-medium leading-relaxed max-w-xl">
-            Submit reports for your past events. If reports are overdue (7 days or end of month), you will not be able to make new bookings.
+            Submit reports for your past events. If reports are overdue ({settings.policy_report_deadline_days || '7'} days or end of month), you will not be able to make new bookings.
           </p>
         </div>
         {(settings.event_report_format_link || settings.awards_format_link) && (
@@ -296,9 +307,13 @@ export default function EventReports() {
               </div>
               
               <div className="grid gap-2">
-                <Label className="text-textSecondary font-semibold">Participants Sheet Link <span className="text-textMuted font-normal text-xs">(Optional)</span></Label>
+                <Label className="text-textSecondary font-semibold">
+                  Participants Sheet Link{' '}
+                  {isParticipantsRequired ? '*' : <span className="text-textMuted font-normal text-xs">(Optional)</span>}
+                </Label>
                 <Input 
                   type="url" 
+                  required={isParticipantsRequired}
                   value={form.participants_sheet_link} 
                   onChange={e => setForm({...form, participants_sheet_link: e.target.value})} 
                   placeholder="https://docs.google.com/spreadsheets/..."

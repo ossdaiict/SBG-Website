@@ -41,10 +41,17 @@ const RegisterEventDialog: React.FC<RegisterEventDialogProps> = ({
     const [venues, setVenues] = useState<{ id: string; name: string }[]>([]);
     const [allClubs, setAllClubs] = useState<{ id: string; name: string }[]>([]);
     const [selectedClubId, setSelectedClubId] = useState<string | null>(null);
+    const [policySettings, setPolicySettings] = useState<Record<string, string>>({});
 
     const todayStr = toLocalISOString(new Date());
 
     useEffect(() => {
+        if (isOpen) {
+            apiRequest<Record<string, string>>('/api/settings')
+                .then(setPolicySettings)
+                .catch(() => {});
+        }
+
         if (isOpen && venues.length === 0) {
             apiRequest<{ id: string; name: string }[]>('/api/venues')
                 .then(setVenues)
@@ -73,16 +80,27 @@ const RegisterEventDialog: React.FC<RegisterEventDialogProps> = ({
         }
     }, [isOpen]);
 
+    const toNonNegativeInt = (val: string | undefined, fallback: number) => {
+        const parsed = Number.parseInt(val ?? '', 10);
+        return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+    };
+    const coCurrDays = toNonNegativeInt(policySettings.policy_co_curricular_advance_days, 14);
+    const openAllDays = toNonNegativeInt(policySettings.policy_open_all_advance_days, 20);
+    const closedClubDays = toNonNegativeInt(policySettings.policy_closed_club_advance_days, 1);
+    const coCurrLimit = Math.max(1, toNonNegativeInt(policySettings.policy_co_curricular_limit, 4));
+
     useEffect(() => {
         let timelineMsg = '';
         if (newEvent.startDate) {
             const eventDate = new Date(newEvent.startDate);
             const diffDays = Math.ceil((eventDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
 
-            if (newEvent.event_type === 'co_curricular' && diffDays < 14) {
-                timelineMsg = 'Co-curricular events require 14 days advance notice. This event will require Admin approval.';
-            } else if (newEvent.event_type === 'open_all' && diffDays < 20) {
-                timelineMsg = 'Open-for-All events require 20 days advance notice. This event will require Admin approval.';
+            if (newEvent.event_type === 'co_curricular' && coCurrDays > 0 && diffDays < coCurrDays) {
+                timelineMsg = `Co-curricular events require ${coCurrDays} days advance notice. This event will require Admin approval.`;
+            } else if (newEvent.event_type === 'open_all' && openAllDays > 0 && diffDays < openAllDays) {
+                timelineMsg = `Open-for-All events require ${openAllDays} days advance notice. This event will require Admin approval.`;
+            } else if (newEvent.event_type === 'closed_club' && closedClubDays > 0 && diffDays < closedClubDays) {
+                timelineMsg = `Closed Club events require ${closedClubDays} days advance notice. This event will require Admin approval.`;
             }
 
             if (timelineMsg && currentUser?.role === 'admin') {
@@ -107,7 +125,7 @@ const RegisterEventDialog: React.FC<RegisterEventDialogProps> = ({
         } else {
             setEventWarnings(prev => ({ ...prev, limit: '' }));
         }
-    }, [newEvent.startDate, newEvent.event_type, currentUser]);
+    }, [newEvent.startDate, newEvent.event_type, currentUser, coCurrDays, openAllDays, closedClubDays]);
 
     const handleCreateEvent = async () => {
         setIsSavingEvent(true);
@@ -154,9 +172,9 @@ const RegisterEventDialog: React.FC<RegisterEventDialogProps> = ({
                 <div className="bg-brand/5 border border-brand/20 p-3 rounded-xl mt-2 text-sm text-brand font-medium">
                     <h4 className="font-bold flex items-center gap-1.5 mb-1"><Info size={16} /> Event Registration Rules</h4>
                     <ul className="list-disc pl-5 space-y-0.5 text-textSecondary text-xs">
-                        <li><strong className="text-textPrimary">Open for All:</strong> 20 days advance notice.</li>
-                        <li><strong className="text-textPrimary">Co-Curricular:</strong> 14 days advance notice. (Semester limits apply)</li>
-                        <li><strong className="text-textPrimary">Closed Club:</strong> Can be booked anytime.</li>
+                        <li><strong className="text-textPrimary">Open for All:</strong> {openAllDays > 0 ? `${openAllDays} days advance notice.` : 'No advance notice requirement.'}</li>
+                        <li><strong className="text-textPrimary">Co-Curricular:</strong> {coCurrDays > 0 ? `${coCurrDays} days advance notice.` : 'No advance notice requirement.'} (Max {coCurrLimit} per semester)</li>
+                        <li><strong className="text-textPrimary">Closed Club:</strong> {closedClubDays > 0 ? `${closedClubDays} days advance notice.` : 'Can be booked anytime.'}</li>
                     </ul>
                 </div>
 

@@ -506,7 +506,7 @@ const Archives: React.FC = () => {
                           <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
                             <div className="min-w-0">
                               <CardTitle className="text-lg text-textPrimary break-words">
-                                {booking.booking_name || booking.event_name || 'Club Meeting'}
+                                {booking.booking_name || booking.event_name || 'Internal Meeting'}
                               </CardTitle>
                               <div className="text-sm font-medium text-textSecondary mt-1">
                                 {booking.club_name || 'Unknown Club'}

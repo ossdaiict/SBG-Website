@@ -3,6 +3,8 @@ import * as xlsx from 'xlsx';
 import { db } from '../db';
 import authMiddleware from '../middleware/auth';
 import { getClubForUser } from '../utils/clubAuth';
+import { sendEventReportReminderEmail } from '../services/email';
+import { getPolicySettings } from '../services/policySettings';
 import { syncSingleReport, syncAllReports } from '../services/googleSheetService';
 
 const router = express.Router();
@@ -100,6 +102,9 @@ router.post('/', authMiddleware, async (req, res) => {
     if (!['open_all', 'co_curricular'].includes(eventData.event_type)) {
       return res.status(400).json({ error: 'Reports are only applicable for Open All or Co-Curricular events' });
     }
+    if (eventData.event_type === 'co_curricular' && !String(participants_sheet_link ?? '').trim()) {
+      return res.status(400).json({ error: 'Participants sheet link is required for Co-Curricular events' });
+    }
 
     // Must be in the past
     // Using current date on server to check if event has passed
@@ -186,11 +191,17 @@ router.put('/:id', authMiddleware, async (req, res) => {
 
     // Verify report belongs to club
     const reportQuery = await db.query(
-      `SELECT id FROM event_reports WHERE id = $1 AND club_id = $2`,
+      `SELECT er.id, e.event_type
+       FROM event_reports er
+       JOIN events e ON er.event_id = e.id
+       WHERE er.id = $1 AND er.club_id = $2`,
       [id, club.id]
     );
     if (reportQuery.rows.length === 0) {
       return res.status(404).json({ error: 'Report not found or belongs to another club' });
+    }
+    if (reportQuery.rows[0].event_type === 'co_curricular' && !String(participants_sheet_link ?? '').trim()) {
+      return res.status(400).json({ error: 'Participants sheet link is required for Co-Curricular events' });
     }
 
     const { rows } = await db.query(
@@ -347,6 +358,110 @@ router.post('/sync-sheets', authMiddleware, async (req, res) => {
   } catch (error: any) {
     console.error('Manual sheet sync error:', error);
     return res.status(500).json({ error: 'Failed to sync to Google Sheet' });
+  }
+});
+
+// Admin manually sends an event report reminder for a single pending event
+router.post('/remind/:event_id', authMiddleware, async (req, res) => {
+  try {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    const { event_id } = req.params;
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    if (!uuidRegex.test(event_id)) {
+      return res.status(400).json({ error: 'Invalid event ID format' });
+    }
+
+    const { rows } = await db.query(
+      `SELECT e.id,
+              e.name,
+              c.email,
+              ((NOW() AT TIME ZONE 'Asia/Kolkata')::DATE - (COALESCE(e.end_date, e.date) AT TIME ZONE 'Asia/Kolkata')::DATE) AS days_since_end
+       FROM events e
+       JOIN clubs c ON e.club_id = c.id
+       LEFT JOIN event_reports er ON e.id = er.event_id
+       WHERE e.id = $1
+         AND e.status = 'active'
+         AND e.report_exempt = false
+         AND er.id IS NULL
+       LIMIT 1`,
+      [event_id]
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({ error: 'Pending event not found or report already submitted' });
+    }
+
+    const row = rows[0];
+    const policy = await getPolicySettings();
+    const daysSinceEnd = Number(row.days_since_end);
+    const isOverdue = daysSinceEnd > policy.reportDeadlineDays;
+    const result = await sendEventReportReminderEmail(row.email, row.name, { isOverdue, daysSinceEnd, eventId: row.id });
+
+    if (!result.sent) {
+      return res.status(500).json({ error: result.error || 'Failed to send reminder email' });
+    }
+
+    return res.json({
+      success: true,
+      message: `${isOverdue ? 'Overdue notice' : 'Reminder'} sent to ${row.email}`,
+    });
+  } catch (error: any) {
+    console.error('Manual event report reminder error:', error);
+    return res.status(500).json({ error: 'Failed to send reminder email' });
+  }
+});
+
+// Admin manually sends reminders for all pending non-exempt past events
+router.post('/remind-all', authMiddleware, async (req, res) => {
+  try {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    const { rows } = await db.query(
+      `SELECT e.id,
+              e.name,
+              c.email,
+              ((NOW() AT TIME ZONE 'Asia/Kolkata')::DATE - (COALESCE(e.end_date, e.date) AT TIME ZONE 'Asia/Kolkata')::DATE) AS days_since_end
+       FROM events e
+       JOIN clubs c ON e.club_id = c.id
+       LEFT JOIN event_reports er ON e.id = er.event_id
+       WHERE e.status = 'active'
+         AND e.event_type IN ('open_all', 'co_curricular')
+         AND e.report_exempt = false
+         AND er.id IS NULL
+         AND (COALESCE(e.end_date, e.date) AT TIME ZONE 'Asia/Kolkata')::DATE <= (NOW() AT TIME ZONE 'Asia/Kolkata')::DATE
+       ORDER BY COALESCE(e.end_date, e.date) DESC`
+    );
+
+    const policy = await getPolicySettings();
+    let sentCount = 0;
+    let failedCount = 0;
+
+    for (const row of rows) {
+      const daysSinceEnd = Number(row.days_since_end);
+      const isOverdue = daysSinceEnd > policy.reportDeadlineDays;
+      const result = await sendEventReportReminderEmail(row.email, row.name, { isOverdue, daysSinceEnd, eventId: row.id });
+      if (result.sent) {
+        sentCount++;
+      } else {
+        failedCount++;
+        console.error(`Failed manual reminder to ${row.email} for ${row.name}:`, result.error);
+      }
+    }
+
+    return res.json({
+      success: true,
+      sentCount,
+      failedCount,
+      message: `Sent ${sentCount} reminder(s)${failedCount > 0 ? ` (${failedCount} failed)` : ''}`,
+    });
+  } catch (error: any) {
+    console.error('Manual remind-all error:', error);
+    return res.status(500).json({ error: 'Failed to send reminders' });
   }
 });
 

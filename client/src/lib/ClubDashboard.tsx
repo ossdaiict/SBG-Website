@@ -160,7 +160,7 @@ const ScheduleCalendarCard = ({
                           <Card className="border border-borderSoft rounded-xl transition-colors">
                             <CardContent className="p-4">
                               <div className="font-semibold text-foreground text-sm mb-1">
-                                {event.bookingName || event.eventName || (event.eventType === 'closed_club' ? 'Club Meeting' : 'Booking')}
+                                {event.bookingName || event.eventName || (event.eventType === 'closed_club' ? 'Internal Meeting' : 'Booking')}
                               </div>
                               {event.eventName &&
                                 event.eventName !== event.bookingName && (
@@ -826,7 +826,7 @@ const ClubDashboard: React.FC<ClubDashboardProps> = ({ user }) => {
                         <span className="text-xs text-muted-foreground font-normal mr-1.5">
                           Booking Name:
                         </span>
-                        {event.bookingName || event.eventName || (event.eventType === 'closed_club' ? 'Club Meeting' : 'Booking')}
+                        {event.bookingName || event.eventName || (event.eventType === 'closed_club' ? 'Internal Meeting' : 'Booking')}
                       </div>
                       {event.eventName &&
                         event.eventName !== event.bookingName && (
