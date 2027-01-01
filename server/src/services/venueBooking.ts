@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg';
 import { db } from '../db';
 import { io } from '../server';
 import { createBookingPendingNotifications } from './notification';
@@ -119,7 +120,7 @@ export const performVenueConflictCheck = async (
   startTime: string,
   endTime: string,
   excludeIds?: string[],
-  client?: any
+  queryable: PoolClient | typeof db = db
 ) => {
   if (!venueIds || venueIds.length === 0) return { conflict: false, message: '' };
 
@@ -141,8 +142,7 @@ export const performVenueConflictCheck = async (
   }
 
   // Check for ANY booking that overlaps with the requested time for ANY of the requested venues
-  const dbClient = client || db;
-  const { rows: conflicts } = await dbClient.query(query, params);
+  const { rows: conflicts } = await queryable.query(query, params);
 
   if (conflicts.length > 0) {
     // Get unique venue names that have conflicts
@@ -170,7 +170,6 @@ export const insertVenueBookings = async (
     issueFlag: string | null;
     permissionsLink: string | null;
     bookingName: string;
-    bookingType: 'event' | 'meet';
     statusFor: (venue: Venue) => 'approved' | 'pending';
   }
 ): Promise<any[]> => {
@@ -179,8 +178,8 @@ export const insertVenueBookings = async (
   for (const slot of params.timeSlots) {
     for (const venue of params.venues) {
       const { rows } = await client.query(`
-        INSERT INTO bookings (club_id, venue_id, start_time, end_time, status, user_id, expected_attendees, batch_id, event_id, issue_flag, permissions_link, booking_name, booking_type)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        INSERT INTO bookings (club_id, venue_id, start_time, end_time, status, user_id, expected_attendees, batch_id, event_id, issue_flag, permissions_link, booking_name)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         RETURNING *
       `, [
         params.clubId,
@@ -195,7 +194,6 @@ export const insertVenueBookings = async (
         params.issueFlag,
         params.permissionsLink,
         params.bookingName,
-        params.bookingType,
       ]);
 
       if (rows.length === 0) {

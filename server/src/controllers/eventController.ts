@@ -150,7 +150,6 @@ export const createEvent = async (req: Request, res: Response) => {
           issueFlag: computeIssueFlag(venueRequest.timeSlots, finalEventType as EventType),
           permissionsLink: venueRequest.permissionsLink || null,
           bookingName: name.trim(),
-          bookingType: 'event',
           // Never auto-approved, whatever the venue category: an admin confirms it after the event is approved
           statusFor: () => 'pending',
         });

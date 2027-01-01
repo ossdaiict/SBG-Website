@@ -163,8 +163,18 @@ export const createBooking = async (req: Request, res: Response) => {
       }
     }
 
+    // IMPORTANT: performVenueConflictCheck() must always run AFTER the FOR UPDATE lock,
+    // never before. The lock is what forces concurrent requests to wait, so
+    // moving the conflict check earlier would silently reopen the race
+    // condition this fix is meant to close.
     for (const slot of timeSlots) {
-      const { conflict: venueConflict, message: venueMessage } = await performVenueConflictCheck(venueIds, slot.startTime, slot.endTime, undefined, client);
+      const { conflict: venueConflict, message: venueMessage } = await performVenueConflictCheck(
+        venueIds,
+        slot.startTime,
+        slot.endTime,
+        undefined,
+        client
+      );
       if (venueConflict) {
         await client.query('ROLLBACK');
         return res.status(409).json({ error: venueMessage });
@@ -183,7 +193,6 @@ export const createBooking = async (req: Request, res: Response) => {
       issueFlag,
       permissionsLink: permissionsLink || null,
       bookingName: bookingName.trim(),
-      bookingType: bookingMode,
       statusFor: (venue) => (!issueFlag && venue.category === 'auto_approval' ? 'approved' : 'pending'),
     });
 
@@ -360,7 +369,7 @@ export const updateBookingTimings = async (req: Request, res: Response) => {
     const clubId = clubResult.rows[0].id;
 
     const bookingRes = await db.query(
-      'SELECT id, venue_id, status, event_id, booking_type FROM bookings WHERE (batch_id = $1 OR id = $1) AND club_id = $2',
+      'SELECT id, venue_id, status, event_id FROM bookings WHERE (batch_id = $1 OR id = $1) AND club_id = $2',
       [batchId, clubId]
     );
     if (bookingRes.rows.length === 0) {
@@ -370,13 +379,12 @@ export const updateBookingTimings = async (req: Request, res: Response) => {
     const bookingIds = bookingRes.rows.map((b: any) => b.id);
     const venueIds = bookingRes.rows.map((b: any) => b.venue_id);
     const eventId = bookingRes.rows[0].event_id;
-    const bookingTypeFromRow = bookingRes.rows[0].booking_type as string | undefined;
 
-    // Fetch event type — for meets (no event_id), use booking_type directly
+    // Fetch event type — for meets (no event_id), it's implicitly closed_club
     let eventType: EventType | null = null;
     let eventApproved = true;
-    if (bookingTypeFromRow === 'meet') {
-      eventType = 'meet';
+    if (!eventId) {
+      eventType = 'closed_club';
     } else if (eventId) {
       const { rows: eventRows } = await db.query('SELECT event_type, status FROM events WHERE id = $1', [eventId]);
       if (eventRows.length > 0) {
