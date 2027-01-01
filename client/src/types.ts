@@ -104,6 +104,7 @@ export interface CommitteeUpdate {
   committee_name: string;
   committee_logo_url?: string | null;
   committee_logo_bg?: string | null;
+  committee_organization_type?: string | null;
   title: string;
   content: string;
   attachment_url?: string | null;

@@ -38,21 +38,13 @@ export function isValidClubLogoUrl(value: string): boolean {
     return parseSafeImageDataUri(trimmed) !== null || isValidHttpUrl(trimmed);
 }
 
-const SAFE_PDF_DATA_URI_REGEX = /^data:application\/pdf;base64,([A-Za-z0-9+/=]+)$/i;
-
-/** Validates an optional committee update attachment URL (http/https, raster image data URI, or PDF data URI). */
+/** Validates an optional committee update attachment URL (http/https external links only). */
 export function classifyUpdateAttachment(
     value: string
 ): { valid: true; type: 'image' | 'file' } | { valid: false } {
     const trimmed = value.trim();
     if (!trimmed) return { valid: false };
 
-    if (parseSafeImageDataUri(trimmed) !== null) {
-        return { valid: true, type: 'image' };
-    }
-    if (SAFE_PDF_DATA_URI_REGEX.test(trimmed)) {
-        return { valid: true, type: 'file' };
-    }
     if (isValidHttpUrl(trimmed)) {
         const lowerPath = (() => {
             try {

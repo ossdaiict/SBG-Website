@@ -9,13 +9,14 @@ const router = express.Router();
 
 const MAX_TITLE_LENGTH = 200;
 const MAX_CONTENT_LENGTH = 10000;
-const MAX_ATTACHMENT_URL_LENGTH = 4 * 1024 * 1024; // ~3 MB file encoded in base64
+const MAX_ATTACHMENT_URL_LENGTH = 2048; // External http(s) URLs only (keeps DB storage lean)
 const MAX_ATTACHMENT_NAME_LENGTH = 255;
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function isCommitteeClub(club: { organization_type?: string | null; name?: string | null }): boolean {
-  if (club.organization_type?.toLowerCase() === 'committee') return true;
+  const orgType = club.organization_type?.toLowerCase() || '';
+  if (orgType === 'committee' || orgType === 'other') return true;
   if (club.name?.toLowerCase().includes('committee')) return true;
   return false;
 }
@@ -37,7 +38,7 @@ function normalizeAttachment(body: Record<string, unknown>): {
 
   if (rawUrl.length > MAX_ATTACHMENT_URL_LENGTH) {
     return {
-      error: 'Attachment is too large. Please keep uploaded files under 3 MB or use an external link.',
+      error: `Attachment link must be ${MAX_ATTACHMENT_URL_LENGTH} characters or fewer.`,
       attachmentUrl: null,
       attachmentName: null,
       attachmentType: null,
@@ -47,16 +48,14 @@ function normalizeAttachment(body: Record<string, unknown>): {
   const check = classifyUpdateAttachment(rawUrl);
   if (!check.valid) {
     return {
-      error: 'Attachment must be a valid http(s) URL, raster image (PNG/JPEG/WebP/GIF), or PDF file.',
+      error: 'Only external http(s) links are supported for attachments (file uploads are disabled).',
       attachmentUrl: null,
       attachmentName: null,
       attachmentType: null,
     };
   }
 
-  // Respect explicit 'image'/'file' hint only for http(s) URLs; data URIs are typed strictly by MIME.
-  const isDataUri = rawUrl.toLowerCase().startsWith('data:');
-  const attachmentType: 'image' | 'file' = isDataUri ? check.type : requestedType || check.type;
+  const attachmentType: 'image' | 'file' = requestedType || check.type;
   const attachmentName = rawName ? rawName.slice(0, MAX_ATTACHMENT_NAME_LENGTH) : null;
 
   return { attachmentUrl: rawUrl, attachmentName, attachmentType };
@@ -82,6 +81,7 @@ const SELECT_UPDATE_SQL = `
     c.name AS committee_name,
     c.logo_url AS committee_logo_url,
     c.logo_bg AS committee_logo_bg,
+    c.organization_type AS committee_organization_type,
     cu.title,
     cu.content,
     cu.attachment_url,
@@ -95,14 +95,14 @@ const SELECT_UPDATE_SQL = `
   JOIN public.clubs c ON c.id = cu.club_id
 `;
 
-/** Public list of committees that can be filtered on the student updates page */
+/** Public list of committees and official bodies (e.g. SBG/EC) that can be filtered or published under */
 router.get('/committees', async (_req, res) => {
   try {
     const { rows } = await db.query(
       `SELECT DISTINCT c.id, c.name, c.logo_url, c.logo_bg, c.organization_type
        FROM public.clubs c
        LEFT JOIN public.committee_updates cu ON cu.club_id = c.id AND cu.is_active = true
-       WHERE LOWER(c.organization_type) = 'committee'
+       WHERE LOWER(c.organization_type) IN ('committee', 'other')
           OR LOWER(c.name) LIKE '%committee%'
           OR cu.id IS NOT NULL
        ORDER BY c.name ASC`

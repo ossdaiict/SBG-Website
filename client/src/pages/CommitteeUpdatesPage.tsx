@@ -1,14 +1,16 @@
 import { motion } from 'framer-motion';
 import {
+  ArrowLeft,
   CalendarClock,
   ExternalLink,
   FileText,
+  Filter,
   Megaphone,
-  Paperclip,
   Search,
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Avatar, AvatarFallback, AvatarImage } from '../components/ui/avatar';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
@@ -19,6 +21,13 @@ import {
   DialogTitle,
 } from '../components/ui/dialog';
 import { Input } from '../components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui/select';
 import { Skeleton } from '../components/ui/skeleton';
 import { apiRequest } from '../lib/api';
 import { getSocket, SOCKET_EVENTS } from '../lib/socket';
@@ -40,7 +49,15 @@ function formatISTDateTime(iso: string): string {
   });
 }
 
+function getOrgBadgeLabel(orgType?: string | null, name?: string | null): string {
+  const type = orgType?.toLowerCase() || '';
+  if (type === 'other') return 'SBG / Official';
+  if (type === 'club' && !(name || '').toLowerCase().includes('committee')) return 'Club';
+  return 'Committee';
+}
+
 const CommitteeUpdatesPage: React.FC = () => {
+  const navigate = useNavigate();
   const [updates, setUpdates] = useState<CommitteeUpdate[]>([]);
   const [committees, setCommittees] = useState<CommitteeOption[]>([]);
   const [selectedCommitteeId, setSelectedCommitteeId] = useState<string>('all');
@@ -96,8 +113,30 @@ const CommitteeUpdatesPage: React.FC = () => {
     });
   }, [updates, selectedCommitteeId, searchQuery]);
 
+  const handleBack = () => {
+    if (window.history.length > 1) {
+      navigate(-1);
+    } else {
+      navigate('/');
+    }
+  };
+
   return (
     <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
+      {/* Back Button */}
+      <div className="mb-5">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={handleBack}
+          className="rounded-xl text-textSecondary hover:text-textPrimary hover:bg-hoverSoft -ml-2 cursor-pointer"
+        >
+          <ArrowLeft className="h-4 w-4 mr-1.5" />
+          Back
+        </Button>
+      </div>
+
       {/* Header */}
       <motion.div
         initial={{ opacity: 0, y: 12 }}
@@ -113,13 +152,13 @@ const CommitteeUpdatesPage: React.FC = () => {
           Committee Updates
         </h1>
         <p className="mt-2 text-sm sm:text-base text-textSecondary max-w-2xl">
-          Stay informed about what DAU committees are working on, recent progress, meeting takeaways, and important developments across campus.
+          Stay informed about what DAU committees and official bodies are working on, recent progress, meeting takeaways, and important developments across campus.
         </p>
       </motion.div>
 
-      {/* Search & Committee Filters */}
-      <div className="mb-8 space-y-4">
-        <div className="relative max-w-md">
+      {/* Search & Committee Dropdown Filter */}
+      <div className="mb-8 flex flex-col sm:flex-row gap-3 sm:items-center">
+        <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-textMuted pointer-events-none" />
           <Input
             type="text"
@@ -141,41 +180,23 @@ const CommitteeUpdatesPage: React.FC = () => {
         </div>
 
         {committees.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant={selectedCommitteeId === 'all' ? 'default' : 'outline'}
-              size="sm"
-              onClick={() => setSelectedCommitteeId('all')}
-              className={cn(
-                'rounded-full h-8 px-4 text-xs font-semibold cursor-pointer',
-                selectedCommitteeId === 'all'
-                  ? 'bg-brand text-white hover:bg-brand/90'
-                  : 'border-borderSoft text-textSecondary hover:text-textPrimary'
-              )}
-            >
-              All Committees
-            </Button>
-            {committees.map((committee) => {
-              const active = selectedCommitteeId === committee.id;
-              return (
-                <Button
-                  key={committee.id}
-                  type="button"
-                  variant={active ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => setSelectedCommitteeId(committee.id)}
-                  className={cn(
-                    'rounded-full h-8 px-4 text-xs font-semibold cursor-pointer',
-                    active
-                      ? 'bg-brand text-white hover:bg-brand/90'
-                      : 'border-borderSoft text-textSecondary hover:text-textPrimary'
-                  )}
-                >
-                  {committee.name}
-                </Button>
-              );
-            })}
+          <div className="w-full sm:w-72">
+            <Select value={selectedCommitteeId} onValueChange={setSelectedCommitteeId}>
+              <SelectTrigger className="h-11 rounded-xl bg-card border-borderSoft">
+                <div className="flex items-center gap-2 truncate">
+                  <Filter className="h-4 w-4 text-textMuted shrink-0" />
+                  <SelectValue placeholder="Filter by committee" />
+                </div>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Committees &amp; Bodies</SelectItem>
+                {committees.map((committee) => (
+                  <SelectItem key={committee.id} value={committee.id}>
+                    {committee.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         )}
       </div>
@@ -270,7 +291,7 @@ const CommitteeUpdatesPage: React.FC = () => {
                           variant="outline"
                           className="text-[10px] font-semibold uppercase tracking-wide border-brand/25 text-brand bg-brand/5"
                         >
-                          Committee
+                          {getOrgBadgeLabel(item.committee_organization_type, item.committee_name)}
                         </Badge>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-textMuted mt-0.5">
@@ -293,7 +314,7 @@ const CommitteeUpdatesPage: React.FC = () => {
                   {item.content}
                 </div>
 
-                {/* Optional Image or Attachment */}
+                {/* Optional External Image */}
                 {item.attachment_url && item.attachment_type === 'image' && (
                   <div className="mt-4">
                     <button
@@ -311,24 +332,20 @@ const CommitteeUpdatesPage: React.FC = () => {
                   </div>
                 )}
 
+                {/* Optional External Attachment Link */}
                 {item.attachment_url && item.attachment_type === 'file' && (
                   <div className="mt-4">
                     <a
                       href={item.attachment_url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      download={item.attachment_url.startsWith('data:') ? item.attachment_name || 'attachment.pdf' : undefined}
                       className="inline-flex items-center gap-2.5 rounded-xl border border-borderSoft bg-hoverSoft/50 hover:bg-hoverSoft px-4 py-2.5 text-sm font-medium text-textPrimary transition-colors"
                     >
                       <FileText className="h-4 w-4 text-brand shrink-0" />
                       <span className="truncate max-w-xs sm:max-w-md">
                         {item.attachment_name || 'View Attachment'}
                       </span>
-                      {item.attachment_url.startsWith('data:') ? (
-                        <Paperclip className="h-3.5 w-3.5 text-textMuted shrink-0" />
-                      ) : (
-                        <ExternalLink className="h-3.5 w-3.5 text-textMuted shrink-0" />
-                      )}
+                      <ExternalLink className="h-3.5 w-3.5 text-textMuted shrink-0" />
                     </a>
                   </div>
                 )}

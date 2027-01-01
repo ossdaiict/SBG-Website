@@ -50,9 +50,9 @@ export const startCronJobs = () => {
     }
   });
 
-  // Run every day at 2:00 AM to clean up old notifications
+  // Run every day at 2:00 AM to clean up old notifications and committee updates (> 1 year)
   cron.schedule('0 2 * * *', async () => {
-    console.log('Running daily notification cleanup...');
+    console.log('Running daily notification and committee updates cleanup...');
     const client = await db.connect();
     try {
       await client.query('SET statement_timeout = 10000');
@@ -61,8 +61,14 @@ export const startCronJobs = () => {
         WHERE created_at < CURRENT_TIMESTAMP - INTERVAL '7 days'
       `);
       console.log(`Deleted ${result.rowCount} notifications older than 7 days.`);
+
+      const updatesResult = await client.query(`
+        DELETE FROM public.committee_updates
+        WHERE created_at < CURRENT_TIMESTAMP - INTERVAL '1 year'
+      `);
+      console.log(`Deleted ${updatesResult.rowCount} committee updates older than 1 year.`);
     } catch (error) {
-      console.error('Error cleaning up old notifications:', error);
+      console.error('Error cleaning up old notifications or committee updates:', error);
     } finally {
       client.release(true); // Destroy socket so it never sits idle
     }
