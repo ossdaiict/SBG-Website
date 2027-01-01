@@ -343,6 +343,9 @@ const AdminRequestRow: React.FC<AdminRequestRowProps> = ({ req, index, venues, h
                 <div className="text-xs text-textMuted mt-0.5 font-medium">Event: {req.eventName}</div>
               )}
               <div className="text-xs text-textMuted mt-0.5">{req.clubName}</div>
+              {req.eventStatus === 'pending' && (
+                <div className="text-xs font-medium text-warning mt-0.5">Approve the event first</div>
+              )}
               {req.permissionsLink && (
                 <div className="mt-3 mb-1">
                   <a

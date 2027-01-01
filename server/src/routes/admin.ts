@@ -2,6 +2,7 @@ import express from 'express';
 import { db } from '../db';
 import authMiddleware from '../middleware/auth';
 import { io } from '../server';
+import { getUnapprovedEventError, rejectExpiredPendingEvents } from '../services/eventStatus';
 import { createNotification } from '../services/notification';
 import { CO_CURRICULAR_LIMIT, countCoCurricularBookings, getSemesterRange } from '../services/semesterUtils';
 
@@ -21,6 +22,7 @@ const baseBookingQuery = `
   SELECT b.*, 
          e.name AS event_name,
          e.event_type,
+         e.status AS event_status,
          json_build_object('name', c.name) AS clubs,
          json_build_object('name', v.name) AS venues
   FROM bookings b
@@ -58,7 +60,7 @@ router.get('/bookings', async (_req, res) => {
 router.get('/events/pending', async (_req, res) => {
   try {
     // Auto-reject any pending events that have already started
-    await db.query(`UPDATE events SET status = 'rejected' WHERE status = 'pending' AND date < NOW()`);
+    await rejectExpiredPendingEvents();
 
     const { rows } = await db.query(`
       SELECT e.*, 
@@ -78,7 +80,7 @@ router.get('/events/pending', async (_req, res) => {
 router.get('/events', async (_req, res) => {
   try {
     // Auto-reject any pending events that have already started
-    await db.query(`UPDATE events SET status = 'rejected' WHERE status = 'pending' AND date < NOW()`);
+    await rejectExpiredPendingEvents();
 
     const { rows } = await db.query(`
       SELECT e.*, 
@@ -136,6 +138,12 @@ router.patch('/events/bulk-status', async (req, res) => {
         `UPDATE bookings SET status = 'rejected' WHERE event_id = ANY($1)`,
         [ids]
       );
+    } else if (status === 'pending') {
+      // A venue can't stay confirmed while its event is unapproved
+      await client.query(
+        `UPDATE bookings SET status = 'pending' WHERE event_id = ANY($1) AND status = 'approved'`,
+        [ids]
+      );
     }
 
     await client.query('COMMIT');
@@ -191,6 +199,14 @@ router.patch('/bookings/bulk-status', async (req, res) => {
 
     if (bookings.length === 0) {
       throw new Error('No valid bookings found');
+    }
+
+    if (status === 'approved') {
+      const eventError = await getUnapprovedEventError(client, ids);
+      if (eventError) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: eventError });
+      }
     }
 
     // Update statuses
@@ -313,7 +329,11 @@ router.patch('/bookings/:id/status', async (req, res) => {
   try {
     const fetchRes = await db.query('SELECT status FROM bookings WHERE id = $1', [id]);
     if (fetchRes.rows.length === 0) return res.status(404).json({ error: 'Booking not found' });
-    const oldStatus = fetchRes.rows[0].status;
+
+    if (status === 'approved') {
+      const eventError = await getUnapprovedEventError(db, [id]);
+      if (eventError) return res.status(409).json({ error: eventError });
+    }
 
     const { rows } = await db.query(`
       UPDATE bookings SET status = $1 
@@ -382,6 +402,9 @@ router.put('/bookings/:id', async (req, res) => {
   try {
     // Co-curricular limit check — event_type from the events table
     if (status === 'approved') {
+      const eventError = await getUnapprovedEventError(db, [id]);
+      if (eventError) return res.status(409).json({ error: eventError });
+
       const existRes = await db.query(
         `SELECT b.club_id, b.start_time, e.event_type
          FROM bookings b LEFT JOIN events e ON b.event_id = e.id
@@ -509,12 +532,16 @@ router.post('/bookings', async (req, res) => {
 
   try {
     const { rows: fetchedEventRows } = await db.query(
-      'SELECT name, event_type FROM events WHERE id = $1',
+      'SELECT name, event_type, status FROM events WHERE id = $1',
       [event_id]
     );
 
     if (fetchedEventRows.length === 0) {
       return res.status(404).json({ error: 'Selected event not found.' });
+    }
+
+    if (fetchedEventRows[0].status !== 'active') {
+      return res.status(409).json({ error: 'Approve the event before booking a venue for it.' });
     }
 
     const event_name = fetchedEventRows[0].name;
