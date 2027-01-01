@@ -35,7 +35,7 @@ import { getSocket, SOCKET_EVENTS } from '../lib/socket';
 import { toastError, toastSuccess } from '../lib/toast';
 import type { CommitteeOption, CommitteeUpdate, User } from '../types';
 
-const EDIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
+const EDIT_WINDOW_MS = 3 * 60 * 60 * 1000; // 3 hours
 
 function getRemainingEditMinutes(createdAtIso: string, nowMs: number): number {
   const createdMs = new Date(createdAtIso).getTime();
@@ -43,6 +43,15 @@ function getRemainingEditMinutes(createdAtIso: string, nowMs: number): number {
   const remainingMs = EDIT_WINDOW_MS - (nowMs - createdMs);
   if (remainingMs <= 0) return 0;
   return Math.ceil(remainingMs / 60_000);
+}
+
+function formatRemainingEditLabel(remainingMinutes: number): string {
+  if (remainingMinutes >= 60) {
+    const hrs = Math.floor(remainingMinutes / 60);
+    const mins = remainingMinutes % 60;
+    return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+  }
+  return `${remainingMinutes}m`;
 }
 
 function formatISTDateTime(iso: string): string {
@@ -244,7 +253,7 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
           </h1>
           <p className="mt-1 text-sm text-textSecondary">
             {isAdmin
-              ? 'Publish and review student-facing updates from committees, SBG, and EC. Updates can only be edited within 10 minutes of posting and are automatically cleared after 1 year.'
+              ? 'Publish and review student-facing updates from committees, SBG, and EC. Updates can only be edited within 3 hours of posting and are automatically cleared after 1 year.'
               : 'Share ongoing work, progress, meeting takeaways, and important developments with students.'}
           </p>
         </div>
@@ -431,11 +440,11 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
                         variant="outline"
                         size="sm"
                         onClick={() => openEditDialog(item)}
-                        title={`Editable for ~${remainingEditMin} more minute${remainingEditMin === 1 ? '' : 's'}`}
+                        title={`Editable for ~${formatRemainingEditLabel(remainingEditMin)} more`}
                         className="w-full sm:w-auto justify-center h-9 rounded-lg border-borderSoft cursor-pointer"
                       >
                         <Pencil className="h-3.5 w-3.5 mr-1.5" />
-                        Edit ({remainingEditMin}m)
+                        Edit ({formatRemainingEditLabel(remainingEditMin)})
                       </Button>
                     </div>
                   );
@@ -460,7 +469,7 @@ const ManageCommitteeUpdates: React.FC<ManageCommitteeUpdatesProps> = ({ user })
           <DialogHeader>
             <DialogTitle>{editingUpdate ? 'Edit Committee Update' : 'Publish Committee Update'}</DialogTitle>
             <DialogDescription>
-              Updates appear publicly to all students, committees, and admins. You can edit an update within 10 minutes of posting; updates older than 1 year are automatically deleted.
+              Updates appear publicly to all students, committees, and admins. You can edit an update within 3 hours of posting; updates older than 1 year are automatically deleted.
             </DialogDescription>
           </DialogHeader>
 

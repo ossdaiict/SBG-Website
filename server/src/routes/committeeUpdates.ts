@@ -11,7 +11,7 @@ const MAX_TITLE_LENGTH = 200;
 const MAX_CONTENT_LENGTH = 10000;
 const MAX_ATTACHMENT_URL_LENGTH = 2048; // External http(s) URLs only (keeps DB storage lean)
 const MAX_ATTACHMENT_NAME_LENGTH = 255;
-const EDIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes after posting
+const EDIT_WINDOW_MS = 3 * 60 * 60 * 1000; // 3 hours after posting
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -411,7 +411,7 @@ router.put('/:id', authMiddleware, async (req, res) => {
 
     const elapsedMs = Date.now() - new Date(existing.created_at).getTime();
     if (elapsedMs > EDIT_WINDOW_MS) {
-      return res.status(403).json({ error: 'Updates can only be edited within 10 minutes of posting.' });
+      return res.status(403).json({ error: 'Updates can only be edited within 3 hours of posting.' });
     }
 
     const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
@@ -489,10 +489,10 @@ router.put('/:id', authMiddleware, async (req, res) => {
   }
 });
 
-/** Deleting committee updates is disabled (only 10-minute edit window is allowed). */
+/** Deleting committee updates is disabled (only 3-hour edit window is allowed). */
 router.delete('/:id', authMiddleware, (_req, res) => {
   return res.status(403).json({
-    error: 'Committee updates cannot be deleted. You can only edit an update within 10 minutes of posting.',
+    error: 'Committee updates cannot be deleted. You can only edit an update within 3 hours of posting.',
   });
 });
 
