@@ -84,6 +84,7 @@ export interface Booking {
   endTimeISO?: string;
   venueName?: string;
   event_id?: string;
+  eventStatus?: string | null;
   issueFlag?: string | null;
   permissionsLink?: string | null;
 }

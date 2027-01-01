@@ -1,16 +1,21 @@
 import type { Request, Response } from 'express';
 // Swap Supabase for your database pool
 import { db } from '../db';
-import type { PoolClient } from 'pg';
 
 import { randomUUID } from 'crypto';
 import { invalidatePublicBookings } from '../cache';
 import { io } from '../server';
 import { checkPendingEventReports } from '../services/eventReportService';
-import { createBookingPendingNotifications } from '../services/notification';
-import { formatMinutes12h, getPolicySettings } from '../services/policySettings';
-
-type EventType = 'co_curricular' | 'open_all' | 'closed_club' | 'meet';
+import {
+  computeIssueFlag,
+  insertVenueBookings,
+  isValidDate,
+  lockVenues,
+  notifyPendingBookings,
+  performVenueConflictCheck,
+  validateTimeSlots,
+  type EventType,
+} from '../services/venueBooking';
 
 type BookingRequestBody = {
   clubId: string;
@@ -25,113 +30,6 @@ type BookingRequestBody = {
 };
 
 const VALID_EVENT_TYPES: EventType[] = ['co_curricular', 'open_all', 'closed_club', 'meet'];
-
-const isValidDate = (value: string) => {
-  const date = new Date(value);
-  return !Number.isNaN(date.getTime());
-};
-
-const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
-
-const violatesRestrictedHoursForDayType = (
-  startUtc: Date,
-  endUtc: Date,
-  restrictedStartMinutes: number,
-  restrictedEndMinutes: number,
-  target: 'weekday' | 'weekend'
-) => {
-  if (restrictedStartMinutes >= restrictedEndMinutes) {
-    return false;
-  }
-  const startIst = new Date(startUtc.getTime() + IST_OFFSET_MS);
-  const endIst = new Date(endUtc.getTime() + IST_OFFSET_MS);
-
-  const cursor = new Date(startIst);
-  cursor.setUTCHours(0, 0, 0, 0);
-
-  const lastDay = new Date(endIst);
-  lastDay.setUTCHours(0, 0, 0, 0);
-
-  while (cursor <= lastDay) {
-    const dayOfWeek = cursor.getUTCDay();
-    const isWeekday = dayOfWeek >= 1 && dayOfWeek <= 5;
-    const matchesDayType = target === 'weekday' ? isWeekday : !isWeekday;
-
-    if (matchesDayType) {
-      const dayStart = new Date(cursor);
-      const dayEnd = new Date(cursor);
-      dayEnd.setUTCDate(dayEnd.getUTCDate() + 1);
-
-      const segmentStart = startIst > dayStart ? startIst : dayStart;
-      const segmentEnd = endIst < dayEnd ? endIst : dayEnd;
-
-      if (segmentEnd > segmentStart) {
-        const segmentStartMinutes = (segmentStart.getTime() - dayStart.getTime()) / 60000;
-        const segmentEndMinutes = (segmentEnd.getTime() - dayStart.getTime()) / 60000;
-
-        const overlapsRestrictedHours =
-          segmentStartMinutes < restrictedEndMinutes &&
-          segmentEndMinutes > restrictedStartMinutes;
-
-        if (overlapsRestrictedHours) {
-          return true;
-        }
-      }
-    }
-    cursor.setUTCDate(cursor.getUTCDate() + 1);
-  }
-
-  return false;
-};
-
-// NOTE: `queryable` defaults to the shared pool (`db`) for backwards
-// compatibility with existing callers (e.g. checkConflict, getBusyVenues),
-// but createBooking and updateBookingTimings now pass in a transaction
-// client so the conflict check participates in the same transaction as
-// the row lock + insert/update, closing the race condition.
-
-export const performVenueConflictCheck = async (
-  venueIds: string[],
-  startTime: string,
-  endTime: string,
-  excludeIds?: string[],
-  queryable: PoolClient | typeof db = db
-) => {
-  if (!venueIds || venueIds.length === 0) return { conflict: false, message: '', conflictingVenueIds: [] as string[] };
-
-  let query = `
-    SELECT b.venue_id, v.name AS venue_name, c.name AS club_name
-    FROM bookings b
-    LEFT JOIN venues v ON b.venue_id = v.id
-    LEFT JOIN clubs c ON b.club_id = c.id
-    WHERE b.status != 'rejected'
-      AND b.venue_id = ANY($1::uuid[])
-      AND b.start_time < $2
-      AND b.end_time > $3
-  `;
-  const params: any[] = [venueIds, endTime, startTime];
-
-  if (excludeIds && excludeIds.length > 0) {
-    query += ` AND b.id != ANY($4::uuid[])`;
-    params.push(excludeIds);
-  }
-
-  // Check for ANY booking that overlaps with the requested time for ANY of the requested venues
-  const { rows: conflicts } = await queryable.query(query, params);
-
-  if (conflicts.length > 0) {
-    const conflictingVenueIds = [...new Set(conflicts.map((c: any) => c.venue_id as string))];
-    // Get unique venue names that have conflicts
-    const conflictingVenueNames = [...new Set(conflicts.map((c: any) => `${c.venue_name || 'Unknown Venue'} (by ${c.club_name || 'Unknown Club'})`))];
-    return {
-      conflict: true,
-      conflictingVenueIds,
-      message: `Conflict: The following venues are already booked during this time: ${conflictingVenueNames.join(', ')}`
-    };
-  }
-
-  return { conflict: false, message: '', conflictingVenueIds: [] as string[] };
-};
 
 export const createBooking = async (req: Request, res: Response) => {
   const {
@@ -204,61 +102,12 @@ export const createBooking = async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Invalid eventType' });
   }
 
-  for (const slot of timeSlots) {
-    if (!isValidDate(slot.startTime) || !isValidDate(slot.endTime)) {
-      return res.status(400).json({ error: 'Invalid startTime or endTime in time slots' });
-    }
-    const start = new Date(slot.startTime);
-    const end = new Date(slot.endTime);
-    if (end <= start) {
-      return res.status(400).json({ error: 'endTime must be after startTime' });
-    }
+  const slotError = validateTimeSlots(timeSlots);
+  if (slotError) {
+    return res.status(400).json({ error: slotError });
   }
 
-  const policy = await getPolicySettings();
-  const minDaysByEvent: Record<EventType, number> = {
-    co_curricular: policy.coCurricularAdvanceDays,
-    open_all: policy.openAllAdvanceDays,
-    closed_club: policy.closedClubAdvanceDays,
-    meet: policy.meetAdvanceDays,
-  };
-
-  const earliestStart = new Date(Math.min(...timeSlots.map(s => new Date(s.startTime).getTime())));
-  const issueFlags: string[] = [];
-
-  const violatesWeekday = timeSlots.some(slot =>
-    violatesRestrictedHoursForDayType(
-      new Date(slot.startTime),
-      new Date(slot.endTime),
-      policy.restrictedStartMinutes,
-      policy.restrictedEndMinutes,
-      'weekday'
-    )
-  );
-  if (violatesWeekday) {
-    issueFlags.push(`Violates restricted weekday hours (${formatMinutes12h(policy.restrictedStartMinutes)} - ${formatMinutes12h(policy.restrictedEndMinutes)} IST)`);
-  }
-
-  const violatesWeekend = timeSlots.some(slot =>
-    violatesRestrictedHoursForDayType(
-      new Date(slot.startTime),
-      new Date(slot.endTime),
-      policy.weekendStartMinutes,
-      policy.weekendEndMinutes,
-      'weekend'
-    )
-  );
-  if (violatesWeekend) {
-    issueFlags.push(`Violates restricted weekend hours (${formatMinutes12h(policy.weekendStartMinutes)} - ${formatMinutes12h(policy.weekendEndMinutes)} IST)`);
-  }
-
-  const daysGap = (earliestStart.getTime() - Date.now()) / (1000 * 60 * 60 * 24);
-  const requiredDays = minDaysByEvent[eventType];
-  if (requiredDays > 0 && daysGap < requiredDays) {
-    const displayDays = Math.max(0, Math.floor(daysGap));
-    issueFlags.push(`Short notice booking (${displayDays} days advance). Requires ${requiredDays} days advance notice.`);
-  }
-  const issueFlag: string | null = issueFlags.length > 0 ? issueFlags.join(' | ') : null;
+  const issueFlag = await computeIssueFlag(timeSlots, eventType);
 
   const client = await db.connect();
   let released = false;
@@ -266,10 +115,7 @@ export const createBooking = async (req: Request, res: Response) => {
     await client.query('BEGIN');
 
     // Lock target venue rows to serialize concurrent booking requests for the same venue(s)
-    const { rows: venues } = await client.query(
-      'SELECT id, category, name, is_active FROM venues WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE',
-      [venueIds]
-    );
+    const venues = await lockVenues(client, venueIds);
 
     if (venues.length !== venueIds.length) {
       await client.query('ROLLBACK');
@@ -341,46 +187,20 @@ export const createBooking = async (req: Request, res: Response) => {
       }
     }
 
-    const createdBookings: any[] = [];
     const batchId = (req.body as any).batchId || randomUUID();
-
-    for (const slot of timeSlots) {
-      for (const venue of venues) {
-        let status: 'approved' | 'pending' = 'pending';
-        if (issueFlag) {
-          status = 'pending';
-        } else if (venue.category === 'auto_approval') {
-          status = 'approved';
-        } else if (venue.category === 'needs_approval') {
-          status = 'pending';
-        }
-
-        const { rows: insertRows } = await client.query(`
-          INSERT INTO bookings (club_id, venue_id, start_time, end_time, status, user_id, expected_attendees, batch_id, event_id, issue_flag, permissions_link, booking_name)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-          RETURNING id, venue_id, start_time, end_time, status
-        `, [
-          clubId,
-          venue.id,
-          slot.startTime,
-          slot.endTime,
-          status,
-          req.user?.id || null,
-          expectedAttendees || null,
-          batchId,
-          bookingMode === 'event' ? event_id : null,
-          issueFlag,
-          permissionsLink || null,
-          bookingName!.trim()
-        ]);
-
-        if (insertRows.length === 0) {
-          throw new Error(`Failed to insert booking for venue ${venue.name}`);
-        }
-
-        createdBookings.push(insertRows[0]);
-      }
-    }
+    const createdBookings = await insertVenueBookings(client, {
+      clubId,
+      venues,
+      timeSlots,
+      userId: req.user?.id || null,
+      expectedAttendees: expectedAttendees || null,
+      batchId,
+      eventId: bookingMode === 'event' ? event_id! : null,
+      issueFlag,
+      permissionsLink: permissionsLink || null,
+      bookingName: bookingName.trim(),
+      statusFor: (venue) => (!issueFlag && venue.category === 'auto_approval' ? 'approved' : 'pending'),
+    });
 
     await client.query('COMMIT');
     client.release();
@@ -391,34 +211,14 @@ export const createBooking = async (req: Request, res: Response) => {
     try {
       const pendingForEmail = createdBookings.filter((b) => b.status === 'pending');
       if (pendingForEmail.length > 0) {
-        const formatTime = (iso: string) => new Date(iso).toLocaleString('en-US', { timeZone: 'Asia/Kolkata' });
-
-        const itemsForNotification = pendingForEmail.map((b) => {
-          const venue = venues.find((v) => v.id === b.venue_id);
-          return {
-            venueName: venue?.name ?? b.venue_id,
-            eventName: eventName,
-            startTime: formatTime(b.start_time),
-            endTime: formatTime(b.end_time),
-            clubName: club?.name,
-            eventType,
-          };
-        });
-
-        await createBookingPendingNotifications(itemsForNotification);
-
-        const adminEmail = process.env.APPROVAL_SMTP_USER;
-        if (adminEmail) {
-          const { sendPendingBookingEmailToAdmin } = await import('../services/email/index');
-          await sendPendingBookingEmailToAdmin(adminEmail, itemsForNotification);
-        }
-
-        io.to('admin').emit('booking:pending', {
+        await notifyPendingBookings({
+          bookings: pendingForEmail,
+          venues,
           eventName,
-          clubName: club.name,
-          venueNames: venues.map(v => v.name).join(', '),
-          batchId,
+          eventType,
           clubId,
+          clubName: club.name,
+          batchId,
         });
       }
 
@@ -619,12 +419,14 @@ export const updateBookingTimings = async (req: Request, res: Response) => {
 
     // Fetch event type and validate timeframe — for meets (no event_id), it's implicitly closed_club
     let eventType: EventType | null = null;
+    let eventApproved = true;
     if (!eventId) {
       eventType = 'closed_club';
     } else if (eventId) {
-      const { rows: eventRows } = await db.query('SELECT event_type, date, end_date FROM events WHERE id = $1', [eventId]);
+      const { rows: eventRows } = await db.query('SELECT event_type, status, date, end_date FROM events WHERE id = $1', [eventId]);
       if (eventRows.length > 0) {
         eventType = eventRows[0].event_type as EventType;
+        eventApproved = eventRows[0].status === 'active';
         const eventEnd = new Date(eventRows[0].end_date || eventRows[0].date);
         const newEnd = new Date(endTime);
 
@@ -641,48 +443,7 @@ export const updateBookingTimings = async (req: Request, res: Response) => {
     }
 
     // Constraint evaluation
-    const earliestStart = new Date(startTime);
-    const issueFlags: string[] = [];
-
-    if (!isAdmin) {
-      const policy = await getPolicySettings();
-      const minDaysByEvent: Record<EventType, number> = {
-        co_curricular: policy.coCurricularAdvanceDays,
-        open_all: policy.openAllAdvanceDays,
-        closed_club: policy.closedClubAdvanceDays,
-        meet: policy.meetAdvanceDays,
-      };
-
-      const violatesWeekday = violatesRestrictedHoursForDayType(
-        new Date(startTime),
-        new Date(endTime),
-        policy.restrictedStartMinutes,
-        policy.restrictedEndMinutes,
-        'weekday'
-      );
-      if (violatesWeekday) {
-        issueFlags.push(`Violates restricted weekday hours (${formatMinutes12h(policy.restrictedStartMinutes)} - ${formatMinutes12h(policy.restrictedEndMinutes)} IST)`);
-      }
-
-      const violatesWeekend = violatesRestrictedHoursForDayType(
-        new Date(startTime),
-        new Date(endTime),
-        policy.weekendStartMinutes,
-        policy.weekendEndMinutes,
-        'weekend'
-      );
-      if (violatesWeekend) {
-        issueFlags.push(`Violates restricted weekend hours (${formatMinutes12h(policy.weekendStartMinutes)} - ${formatMinutes12h(policy.weekendEndMinutes)} IST)`);
-      }
-
-      const daysGap = (earliestStart.getTime() - Date.now()) / (1000 * 60 * 60 * 24);
-      const requiredDays = minDaysByEvent[eventType];
-      if (requiredDays > 0 && daysGap < requiredDays) {
-        const displayDays = Math.max(0, Math.floor(daysGap));
-        issueFlags.push(`Short notice booking (${displayDays} days advance). Requires ${requiredDays} days advance notice.`);
-      }
-    }
-    const issueFlag: string | null = issueFlags.length > 0 ? issueFlags.join(' | ') : null;
+    const issueFlag = isAdmin ? null : await computeIssueFlag([{ startTime, endTime }], eventType);
 
     // Same fix applied here: this endpoint has the identical check-then-write
     // shape (performVenueConflictCheck, then separate UPDATE queries), so it
@@ -717,7 +478,7 @@ export const updateBookingTimings = async (req: Request, res: Response) => {
         let newStatus = 'pending';
         const venue = venues.find((v: any) => v.id === booking.venue_id);
 
-        if (issueFlag) {
+        if (issueFlag || !eventApproved) {
           newStatus = 'pending';
         } else if (venue && venue.category === 'auto_approval') {
           newStatus = 'approved';

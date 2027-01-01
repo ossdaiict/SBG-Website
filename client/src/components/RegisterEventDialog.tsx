@@ -1,6 +1,6 @@
 import { format, parseISO } from 'date-fns';
 import { AlertTriangle, Info } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '../lib/api';
 import { toastError, toastSuccess } from '../lib/toast';
 import { cn, toLocalISOString } from '../lib/utils';
@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
+import { Switch } from './ui/switch';
 import { TimePicker } from './ui/time-picker';
 
 interface RegisterEventDialogProps {
@@ -19,6 +20,31 @@ interface RegisterEventDialogProps {
     currentUser?: User;
     onEventCreated: (event: AppEvent) => void;
 }
+
+const EMPTY_VENUE_REQUEST = { enabled: false, venueIds: [] as string[], expectedAttendees: '', permissionsLink: '' };
+
+type EventTimes = { startDate: string; startTime: string; endDate: string; endTime: string };
+
+/**
+ * Slots to book for an event: the same hours on each day, or one continuous
+ * slot when a multi-day event ends at an earlier hour than it starts.
+ */
+const getVenueSlots = ({ startDate, startTime, endDate, endTime }: EventTimes) => {
+    if (!startDate || !startTime || !endDate || !endTime) return [];
+    const toSlot = (from: string, to: string) => ({
+        startTime: new Date(`${from}T${startTime}:00`).toISOString(),
+        endTime: new Date(`${to}T${endTime}:00`).toISOString(),
+    });
+    if (endDate < startDate) return [];
+    if (endTime <= startTime) return startDate === endDate ? [] : [toSlot(startDate, endDate)];
+
+    const slots = [];
+    for (const day = parseISO(startDate); day <= parseISO(endDate); day.setDate(day.getDate() + 1)) {
+        const dayStr = format(day, 'yyyy-MM-dd');
+        slots.push(toSlot(dayStr, dayStr));
+    }
+    return slots;
+};
 
 const RegisterEventDialog: React.FC<RegisterEventDialogProps> = ({
     isOpen,
@@ -36,9 +62,12 @@ const RegisterEventDialog: React.FC<RegisterEventDialogProps> = ({
         event_type: string
     }>({ name: '', startDate: '', startTime: '12:00', endDate: '', endTime: '13:00', venue: ['Online'], event_type: 'open_all' });
 
+    // Venue booking requested along with the event; separate from newEvent.venue, which only describes the event
+    const [venueRequest, setVenueRequest] = useState(EMPTY_VENUE_REQUEST);
+    const [busyVenueIds, setBusyVenueIds] = useState<string[]>([]);
     const [isSavingEvent, setIsSavingEvent] = useState(false);
     const [eventWarnings, setEventWarnings] = useState({ timeline: '', limit: '' });
-    const [venues, setVenues] = useState<{ id: string; name: string }[]>([]);
+    const [venues, setVenues] = useState<{ id: string; name: string; is_active?: boolean }[]>([]);
     const [allClubs, setAllClubs] = useState<{ id: string; name: string }[]>([]);
     const [selectedClubId, setSelectedClubId] = useState<string | null>(null);
     const [policySettings, setPolicySettings] = useState<Record<string, string>>({});
@@ -53,7 +82,7 @@ const RegisterEventDialog: React.FC<RegisterEventDialogProps> = ({
         }
 
         if (isOpen && venues.length === 0) {
-            apiRequest<{ id: string; name: string }[]>('/api/venues')
+            apiRequest<{ id: string; name: string; is_active?: boolean }[]>('/api/venues')
                 .then(setVenues)
                 .catch(console.error);
         }
@@ -77,8 +106,32 @@ const RegisterEventDialog: React.FC<RegisterEventDialogProps> = ({
         if (isOpen) {
             setNewEvent({ name: '', startDate: '', startTime: '12:00', endDate: '', endTime: '13:00', venue: ['Online'], event_type: 'open_all' });
             setEventWarnings({ timeline: '', limit: '' });
+            setVenueRequest(EMPTY_VENUE_REQUEST);
         }
     }, [isOpen]);
+
+    const { startDate, startTime, endDate, endTime } = newEvent;
+    const venueSlots = useMemo(
+        () => getVenueSlots({ startDate, startTime, endDate, endTime }),
+        [startDate, startTime, endDate, endTime]
+    );
+
+    // Find venues already taken during any of the requested slots
+    useEffect(() => {
+        setBusyVenueIds([]);
+        if (!isOpen || !venueRequest.enabled || venueSlots.length === 0) return;
+
+        let cancelled = false;
+        Promise.all(venueSlots.map(slot =>
+            apiRequest<string[]>(`/api/busy-venues?${new URLSearchParams(slot).toString()}`, { auth: true })
+        ))
+            .then(results => { if (!cancelled) setBusyVenueIds([...new Set(results.flat())]); })
+            .catch(console.error); // the server re-checks conflicts on submit
+        return () => { cancelled = true; };
+    }, [isOpen, venueRequest.enabled, venueSlots]);
+
+    const bookableVenues = venues.filter(v => v.is_active !== false);
+    const hasBusyVenueSelected = venueRequest.enabled && venueRequest.venueIds.some(id => busyVenueIds.includes(id));
 
     const toNonNegativeInt = (val: string | undefined, fallback: number) => {
         const parsed = Number.parseInt(val ?? '', 10);
@@ -142,13 +195,23 @@ const RegisterEventDialog: React.FC<RegisterEventDialogProps> = ({
                     end_date: endDateTime.toISOString(),
                     venue: newEvent.venue.join(', '),
                     event_type: newEvent.event_type,
-                    ...(currentUser?.role === 'admin' && selectedClubId ? { club_id: selectedClubId } : {})
+                    ...(currentUser?.role === 'admin' && selectedClubId ? { club_id: selectedClubId } : {}),
+                    ...(venueRequest.enabled ? {
+                        venueRequest: {
+                            venueIds: venueRequest.venueIds,
+                            timeSlots: venueSlots,
+                            expectedAttendees: parseInt(venueRequest.expectedAttendees, 10) || 0,
+                            permissionsLink: venueRequest.permissionsLink.trim(),
+                        }
+                    } : {})
                 }
             });
             toastSuccess(
                 createdEvent.status === 'pending'
-                    ? 'Event submitted — awaiting admin approval'
-                    : 'Event registered successfully'
+                    ? `Event${venueRequest.enabled ? ' and venue request' : ''} submitted — awaiting admin approval`
+                    : venueRequest.enabled
+                        ? 'Event registered — venue request awaiting admin approval'
+                        : 'Event registered successfully'
             );
             onEventCreated(createdEvent);
             onOpenChange(false);
@@ -165,7 +228,7 @@ const RegisterEventDialog: React.FC<RegisterEventDialogProps> = ({
                 <DialogHeader>
                     <DialogTitle>Register a New Event</DialogTitle>
                     <DialogDescription className="text-textMuted">
-                        Create an event to tie slot bookings to it.
+                        Create an event, and optionally request its venue in the same application.
                     </DialogDescription>
                 </DialogHeader>
 
@@ -268,7 +331,7 @@ const RegisterEventDialog: React.FC<RegisterEventDialogProps> = ({
                         </div>
                     </div>
                     <div className="grid gap-2">
-                        <Label className="text-textSecondary">Venues * (Select one or more)</Label>
+                        <Label className="text-textSecondary">Event Venue * (Shown on the calendar, does not book it)</Label>
                         <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto p-2 border border-borderSoft rounded-xl bg-white/90 dark:bg-white/5 backdrop-blur-sm">
                             {[{ id: 'online', name: 'Online' }, ...venues].map(v => {
                                 const isSelected = newEvent.venue.includes(v.name);
@@ -296,6 +359,86 @@ const RegisterEventDialog: React.FC<RegisterEventDialogProps> = ({
                                 );
                             })}
                         </div>
+                    </div>
+                    <div className="grid gap-3 p-3 border border-borderSoft rounded-xl">
+                        <div className="flex items-center justify-between gap-3">
+                            <div>
+                                <Label htmlFor="request-venue" className="text-textPrimary font-semibold">Request venue booking</Label>
+                                <p className="text-xs text-textMuted mt-1">Confirmed by an admin once the event is approved.</p>
+                            </div>
+                            <Switch
+                                id="request-venue"
+                                checked={venueRequest.enabled}
+                                onCheckedChange={enabled => setVenueRequest(prev => ({
+                                    ...prev,
+                                    enabled,
+                                    // Start from the event's venues; the two can differ from here on
+                                    venueIds: enabled ? bookableVenues.filter(v => newEvent.venue.includes(v.name)).map(v => v.id) : []
+                                }))}
+                            />
+                        </div>
+                        {venueRequest.enabled && (
+                            <>
+                                <div className="grid gap-2">
+                                    <Label className="text-textSecondary">Venues to book *</Label>
+                                    <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto p-2 border border-borderSoft rounded-xl bg-white/90 dark:bg-white/5">
+                                        {bookableVenues.map(v => {
+                                            const isSelected = venueRequest.venueIds.includes(v.id);
+                                            const isBusy = busyVenueIds.includes(v.id);
+                                            return (
+                                                <button
+                                                    key={v.id}
+                                                    type="button"
+                                                    aria-pressed={isSelected}
+                                                    disabled={isBusy && !isSelected}
+                                                    title={isBusy ? 'Already booked at this time' : undefined}
+                                                    onClick={() => setVenueRequest(prev => ({
+                                                        ...prev,
+                                                        venueIds: isSelected ? prev.venueIds.filter(id => id !== v.id) : [...prev.venueIds, v.id]
+                                                    }))}
+                                                    className={cn(
+                                                        'px-3 py-1 text-sm cursor-pointer rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                                                        isSelected
+                                                            ? isBusy ? 'bg-error text-white border-error' : 'bg-brand text-white border-brand'
+                                                            : 'bg-transparent text-textSecondary border-borderSoft hover:border-brand/50',
+                                                        isBusy && 'line-through'
+                                                    )}
+                                                >
+                                                    {v.name}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                    {hasBusyVenueSelected && (
+                                        <p className="text-xs font-semibold text-error">A selected venue is already booked at this time. Remove it or change the event timings.</p>
+                                    )}
+                                    {venueSlots.length > 1 && (
+                                        <p className="text-xs text-textMuted">Booked for the same hours on each of the {venueSlots.length} days.</p>
+                                    )}
+                                </div>
+                                <div className="grid gap-2">
+                                    <Label htmlFor="venue-attendees" className="text-textSecondary">Expected Attendees</Label>
+                                    <Input
+                                        id="venue-attendees"
+                                        type="number"
+                                        min={0}
+                                        value={venueRequest.expectedAttendees}
+                                        onChange={e => setVenueRequest(prev => ({ ...prev, expectedAttendees: e.target.value }))}
+                                        className="rounded-xl border-borderSoft text-textPrimary"
+                                    />
+                                </div>
+                                <div className="grid gap-2">
+                                    <Label htmlFor="venue-permissions" className="text-textSecondary">Permissions Link</Label>
+                                    <Input
+                                        id="venue-permissions"
+                                        value={venueRequest.permissionsLink}
+                                        onChange={e => setVenueRequest(prev => ({ ...prev, permissionsLink: e.target.value }))}
+                                        placeholder="https://drive.google.com/..."
+                                        className="rounded-xl border-borderSoft text-textPrimary"
+                                    />
+                                </div>
+                            </>
+                        )}
                     </div>
                     {eventWarnings.limit && (
                         <div className="p-3 rounded-lg border text-sm font-semibold flex items-start gap-2 bg-error/10 text-error border-error/20">
@@ -329,7 +472,8 @@ const RegisterEventDialog: React.FC<RegisterEventDialogProps> = ({
                             !newEvent.endTime ||
                             (newEvent.startDate === newEvent.endDate && newEvent.endTime <= newEvent.startTime) ||
                             (!!eventWarnings.limit && !eventWarnings.limit.startsWith('Warning:')) ||
-                            (currentUser?.role === 'admin' && !selectedClubId)
+                            (currentUser?.role === 'admin' && !selectedClubId) ||
+                            (venueRequest.enabled && (venueRequest.venueIds.length === 0 || venueSlots.length === 0 || hasBusyVenueSelected))
                         }
                         className="rounded-xl bg-brand hover:bg-brand/90 text-white font-semibold w-full sm:w-auto"
                     >

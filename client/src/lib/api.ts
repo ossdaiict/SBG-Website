@@ -122,6 +122,7 @@ export type ApiBooking = {
   event_id?: string;
   permissions_link?: string | null;
   booking_name?: string;
+  event_status?: string | null;
 };
 
 export const mapBooking = (booking: ApiBooking) => {
@@ -154,6 +155,7 @@ export const mapBooking = (booking: ApiBooking) => {
     issueFlag: booking.issue_flag,
     event_id: booking.event_id,
     permissionsLink: booking.permissions_link,
+    eventStatus: booking.event_status,
   };
 };
 

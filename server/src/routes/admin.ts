@@ -1,12 +1,13 @@
 import express from 'express';
 import { invalidateClubs, invalidatePublicBookings, invalidateVenues } from '../cache';
-import { performVenueConflictCheck } from '../controllers/bookingController';
 import { db, withTransaction } from '../db';
 import authMiddleware, { adminOnly } from '../middleware/auth';
 import { io } from '../server';
+import { getUnapprovedEventError } from '../services/eventStatus';
 import { createNotification } from '../services/notification';
 import { countCoCurricularBookings, getSemesterRange } from '../services/semesterUtils';
 import { getPolicySettings } from '../services/policySettings';
+import { performVenueConflictCheck } from '../services/venueBooking';
 
 const router = express.Router();
 
@@ -17,6 +18,7 @@ const baseBookingQuery = `
   SELECT b.*, 
          e.name AS event_name,
          COALESCE(e.event_type, 'closed_club') AS event_type,
+         e.status AS event_status,
          jsonb_build_object('name', c.name) AS clubs,
          jsonb_build_object('name', v.name) AS venues
   FROM bookings b
@@ -141,6 +143,12 @@ router.patch('/events/bulk-status', async (req, res) => {
         `UPDATE bookings SET status = 'rejected' WHERE event_id = ANY($1)`,
         [ids]
       );
+    } else if (status === 'pending') {
+      // A venue can't stay confirmed while its event is unapproved
+      await client.query(
+        `UPDATE bookings SET status = 'pending' WHERE event_id = ANY($1) AND status = 'approved'`,
+        [ids]
+      );
     }
 
     await client.query('COMMIT');
@@ -210,6 +218,12 @@ router.patch('/bookings/bulk-status', async (req, res) => {
     }
 
     if (status === 'approved') {
+      const eventError = await getUnapprovedEventError(client, ids);
+      if (eventError) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: eventError });
+      }
+
       const venueIds = [...new Set(bookings.map((b: { venue_id: string }) => b.venue_id))];
       await client.query(
         'SELECT id FROM venues WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE',
@@ -369,6 +383,12 @@ router.patch('/bookings/:id/status', async (req, res) => {
     }
 
     if (status === 'approved') {
+      const eventError = await getUnapprovedEventError(client, [id]);
+      if (eventError) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: eventError });
+      }
+
       await client.query(
         'SELECT id FROM venues WHERE id = $1 FOR UPDATE',
         [booking.venue_id]
@@ -467,6 +487,14 @@ router.put('/bookings/:id', async (req, res) => {
     const finalVenueId = venue_id !== undefined ? venue_id : existing.venue_id;
     const finalStartTime = start_time !== undefined ? start_time : existing.start_time;
     const finalEndTime = end_time !== undefined ? end_time : existing.end_time;
+
+    if (finalStatus === 'approved' && existing.status !== 'approved') {
+      const eventError = await getUnapprovedEventError(client, [id]);
+      if (eventError) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: eventError });
+      }
+    }
 
     if (finalStatus === 'approved' && existing.event_type === 'co_curricular') {
       const policy = await getPolicySettings();
@@ -645,12 +673,16 @@ router.post('/bookings', async (req, res) => {
 
     if (bookingMode === 'event') {
       const { rows: fetchedEventRows } = await db.query(
-        'SELECT name, event_type, date, end_date FROM events WHERE id = $1',
+        'SELECT name, event_type, status, date, end_date FROM events WHERE id = $1',
         [event_id]
       );
 
       if (fetchedEventRows.length === 0) {
         return res.status(404).json({ error: 'Selected event not found.' });
+      }
+
+      if (fetchedEventRows[0].status !== 'active') {
+        return res.status(409).json({ error: 'Approve the event before booking a venue for it.' });
       }
 
       event_name = fetchedEventRows[0].name;

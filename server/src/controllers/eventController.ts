@@ -1,13 +1,35 @@
+import { randomUUID } from 'crypto';
 import { Request, Response } from 'express';
 import { invalidatePublicBookings } from '../cache';
 import { db, withTransaction } from '../db';
+import { io } from '../server';
 import { checkPendingEventReports } from '../services/eventReportService';
 import { countCoCurricularBookings, getSemesterRange } from '../services/semesterUtils';
 import { getPolicySettings } from '../services/policySettings';
+import {
+  computeIssueFlag,
+  insertVenueBookings,
+  lockVenues,
+  notifyPendingBookings,
+  performVenueConflictCheck,
+  validateTimeSlots,
+  type EventType,
+  type TimeSlot,
+} from '../services/venueBooking';
 import { getClubForUser } from '../utils/clubAuth';
+
+// Optional venue booking submitted together with an event registration.
+// Independent of the event's own `venue` field, which is only descriptive.
+type VenueRequest = {
+  venueIds: string[];
+  timeSlots: TimeSlot[];
+  expectedAttendees?: number;
+  permissionsLink?: string;
+};
 
 export const createEvent = async (req: Request, res: Response) => {
   const { name, date, venue, end_date, event_type } = req.body;
+  const venueRequest = req.body.venueRequest as VenueRequest | undefined;
 
   if (!name || !date) {
     return res.status(400).json({ error: 'Name and date are required' });
@@ -18,6 +40,23 @@ export const createEvent = async (req: Request, res: Response) => {
   const finalEventType = event_type || 'open_all';
   if (!validEventTypes.includes(finalEventType)) {
     return res.status(400).json({ error: 'Invalid event type' });
+  }
+
+  if (venueRequest) {
+    if (!Array.isArray(venueRequest.venueIds) || venueRequest.venueIds.length === 0) {
+      return res.status(400).json({ error: 'Select at least one venue to request' });
+    }
+    if (!Array.isArray(venueRequest.timeSlots) || venueRequest.timeSlots.length === 0) {
+      return res.status(400).json({ error: 'A venue request needs at least one time slot' });
+    }
+    const slotError = validateTimeSlots(venueRequest.timeSlots);
+    if (slotError) {
+      return res.status(400).json({ error: slotError });
+    }
+    const eventEnd = new Date(end_date || date);
+    if (venueRequest.timeSlots.some(slot => new Date(slot.endTime) > eventEnd)) {
+      return res.status(400).json({ error: 'Cannot request a venue slot after the event ends' });
+    }
   }
 
   const isAdmin = req.user?.role === 'admin';
@@ -72,14 +111,93 @@ export const createEvent = async (req: Request, res: Response) => {
       }
     }
 
-    const { rows } = await db.query(
-      `INSERT INTO events (club_id, name, date, venue, end_date, event_type, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       RETURNING id, club_id, name, date, venue, end_date, event_type, status, created_at, updated_at`,
-      [clubId, name, date, venue || null, end_date || null, finalEventType, initialStatus]
-    );
+    // The event and its venue request are saved together or not at all
+    const client = await db.connect();
+    let event: any;
+    let venues: Awaited<ReturnType<typeof lockVenues>> = [];
+    let venueBookings: any[] = [];
+    const batchId = randomUUID();
 
-    return res.status(201).json(rows[0]);
+    try {
+      await client.query('BEGIN');
+
+      const { rows } = await client.query(
+        `INSERT INTO events (club_id, name, date, venue, end_date, event_type, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id, club_id, name, date, venue, end_date, event_type, status, created_at, updated_at`,
+        [clubId, name, date, venue || null, end_date || null, finalEventType, initialStatus]
+      );
+      event = rows[0];
+
+      if (venueRequest) {
+        const venueIds = [...new Set(venueRequest.venueIds)];
+        venues = await lockVenues(client, venueIds);
+        if (venues.length !== venueIds.length) {
+          await client.query('ROLLBACK');
+          return res.status(404).json({ error: 'One or more venues not found' });
+        }
+
+        const inactiveVenues = venues.filter(v => v.is_active === false);
+        if (inactiveVenues.length > 0) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            error: `The following venue(s) are currently disabled for booking: ${inactiveVenues.map(v => v.name).join(', ')}`,
+          });
+        }
+
+        for (const slot of venueRequest.timeSlots) {
+          const { conflict, message } = await performVenueConflictCheck(venueIds, slot.startTime, slot.endTime, undefined, client);
+          if (conflict) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ error: message });
+          }
+        }
+
+        venueBookings = await insertVenueBookings(client, {
+          clubId,
+          venues,
+          timeSlots: venueRequest.timeSlots,
+          userId: req.user?.id || null,
+          expectedAttendees: venueRequest.expectedAttendees || null,
+          batchId,
+          eventId: event.id,
+          issueFlag: await computeIssueFlag(venueRequest.timeSlots, finalEventType as EventType),
+          permissionsLink: venueRequest.permissionsLink || null,
+          bookingName: name.trim(),
+          // Never auto-approved, whatever the venue category: an admin confirms it after the event is approved
+          statusFor: () => 'pending',
+        });
+      }
+
+      await client.query('COMMIT');
+    } catch (txErr) {
+      await client.query('ROLLBACK');
+      throw txErr;
+    } finally {
+      client.release();
+    }
+
+    io.emit('events:updated');
+
+    if (venueBookings.length > 0) {
+      // Already saved, so a notification failure must not fail the request
+      try {
+        const { rows: clubRows } = await db.query('SELECT name FROM clubs WHERE id = $1', [clubId]);
+        await notifyPendingBookings({
+          bookings: venueBookings,
+          venues,
+          eventName: event.name,
+          eventType: finalEventType as EventType,
+          clubId,
+          clubName: clubRows[0]?.name || 'Unknown Club',
+          batchId,
+        });
+      } catch (notifyErr) {
+        console.error('Failed to notify admins about venue request:', notifyErr);
+      }
+    }
+
+    return res.status(201).json(event);
   } catch (error: any) {
     console.error('Error creating event:', error);
     return res.status(500).json({ error: 'Failed to create event' });
@@ -200,9 +318,9 @@ export const updateEvent = async (req: Request, res: Response) => {
       values
     );
 
-    // If the event was downgraded to pending, downgrade all its bookings too.
+    // If the event was downgraded to pending, its confirmed venues need approval again too.
     if (updateFields.status === 'pending' && existingEvent.status !== 'pending') {
-      await db.query(`UPDATE bookings SET status = 'pending' WHERE event_id = $1`, [id]);
+      await db.query(`UPDATE bookings SET status = 'pending' WHERE event_id = $1 AND status = 'approved'`, [id]);
       invalidatePublicBookings();
     }
 
@@ -281,9 +399,24 @@ export const getPublicEvents = async (_req: Request, res: Response) => {
   try {
     const { rows } = await db.query(`
       SELECT e.id, e.name, e.date, e.venue, e.end_date, e.event_type, e.status, 
-             jsonb_build_object('name', c.name) AS clubs
+             jsonb_build_object('name', c.name) AS clubs,
+             CASE
+               WHEN vb.approved > 0 AND vb.pending > 0 THEN 'partial'
+               WHEN vb.approved > 0 THEN 'approved'
+               WHEN vb.pending > 0 THEN 'pending'
+               WHEN vb.rejected > 0 THEN 'rejected'
+               WHEN COALESCE(TRIM(e.venue), '') = '' OR LOWER(TRIM(e.venue)) = 'online' THEN 'not_required'
+               ELSE 'not_requested'
+             END AS venue_status
       FROM events e
       LEFT JOIN clubs c ON e.club_id = c.id
+      LEFT JOIN LATERAL (
+        SELECT COUNT(*) FILTER (WHERE b.status = 'approved') AS approved,
+               COUNT(*) FILTER (WHERE b.status = 'pending') AS pending,
+               COUNT(*) FILTER (WHERE b.status = 'rejected') AS rejected
+        FROM bookings b
+        WHERE b.event_id = e.id
+      ) vb ON true
       WHERE e.event_type IN ('open_all', 'co_curricular')
         AND e.status = 'active'
       ORDER BY e.date ASC

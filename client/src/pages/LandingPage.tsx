@@ -7,6 +7,7 @@ import {
     Clock,
     Download,
     MapPin,
+    MapPinOff,
     Sparkles,
     Users,
     X
@@ -30,7 +31,23 @@ interface PublicEvent {
     eventType?: string;
     batchId?: string;
     status: string;
+    venueStatus?: string;
 }
+
+// Shown on approved events whose venue isn't (fully) approved
+const VENUE_TAGS: Record<string, { short: string; long: string }> = {
+    pending: { short: 'Venue pending', long: 'Venue approval pending' },
+    partial: { short: 'Venue pending', long: 'Some venues still pending approval' },
+    rejected: { short: 'No venue', long: 'Venue request not approved' },
+    not_requested: { short: 'No venue', long: 'Venue not booked yet' },
+};
+
+function getVenueTag(event: PublicEvent) {
+    if (event.endTime < new Date()) return undefined;
+    return VENUE_TAGS[event.venueStatus || ''];
+}
+
+const VENUE_TAG_CLASS = 'shrink-0 inline-flex items-center gap-1 rounded font-bold bg-amber-500 text-black';
 
 const EVENT_TYPE_COLORS: Record<string, { bg: string; text: string; border: string; dot: string }> = {
     co_curricular: { bg: 'bg-blue-500/15 dark:bg-blue-400/20', text: 'text-blue-700 dark:text-blue-300', border: 'border-blue-300/40 dark:border-blue-500/30', dot: 'bg-blue-500' },
@@ -192,6 +209,7 @@ const LandingPage: React.FC = () => {
                     endTime: new Date(e.end_date || e.date),
                     eventType: e.event_type,
                     status: 'approved',
+                    venueStatus: e.venue_status,
                 };
             });
 
@@ -444,6 +462,10 @@ const LandingPage: React.FC = () => {
                             </div>
                         );
                     })}
+                    <div className="flex items-center gap-2">
+                        <span className={`${VENUE_TAG_CLASS} p-0.5`}><MapPinOff size={10} /></span>
+                        <span className="text-xs font-semibold text-textSecondary">Venue not approved yet</span>
+                    </div>
                 </motion.div>
 
                 {/* ====== Calendar ====== */}
@@ -638,11 +660,13 @@ const LandingPage: React.FC = () => {
                                             >
                                                 {week.events.filter(we => we.slot < L.maxSlots).map((we, eIdx) => {
                                                     const c = getColor(we.event.eventType);
+                                                    const venueTag = getVenueTag(we.event);
+                                                    const label = venueTag ? `${we.event.eventName} (${venueTag.long})` : we.event.eventName;
                                                     return (
                                                         <button
                                                             key={`${we.event.id}-${eIdx}`}
                                                             onClick={() => setSelectedEvent(we.event)}
-                                                            aria-label={we.event.eventName}
+                                                            aria-label={label}
                                                             className={`
                                                             pointer-events-auto flex items-center justify-start text-left font-medium overflow-hidden
                                                             transition-all cursor-pointer select-none border-t border-b border-r
@@ -662,15 +686,21 @@ const LandingPage: React.FC = () => {
                                                                 marginLeft: we.isStart ? L.barMargin : 0,
                                                                 marginRight: we.isEnd ? L.barMargin : 0,
                                                             }}
-                                                            title={we.event.eventName}
+                                                            title={label}
                                                         >
-                                                            <span className="truncate w-full inline-block leading-normal">
+                                                            <span className="truncate min-w-0 flex-1 inline-block leading-normal">
                                                                 {(we.isStart || we.startCol === 1) && (
                                                                     <>
                                                                         {we.event.eventName}
                                                                     </>
                                                                 )}
                                                             </span>
+                                                            {venueTag && (we.isStart || we.startCol === 1) && (
+                                                                <span className={`${VENUE_TAG_CLASS} ml-0.5 sm:ml-1 p-px sm:p-0.5 text-[10px] leading-none`}>
+                                                                    <MapPinOff size={isMobile ? 8 : 10} aria-hidden="true" />
+                                                                    <span className="hidden lg:inline">{venueTag.short}</span>
+                                                                </span>
+                                                            )}
                                                         </button>
                                                     );
                                                 })}
@@ -706,6 +736,7 @@ const LandingPage: React.FC = () => {
                                 {upcomingEvents.map((event, index) => {
                                     const showDateHeader = index === 0 || !isSameDay(event.startTime, upcomingEvents[index - 1].startTime);
                                     const c = getColor(event.eventType);
+                                    const venueTag = getVenueTag(event);
 
                                     return (
                                         <div key={`${event.id}-${event.startTime.toISOString()}`}>
@@ -730,6 +761,11 @@ const LandingPage: React.FC = () => {
                                                         <p className="text-xs sm:text-sm text-textSecondary truncate">
                                                             {event.clubName} · {event.venueName}
                                                         </p>
+                                                        {venueTag && (
+                                                            <span className={`${VENUE_TAG_CLASS} mt-1 px-1.5 py-0.5 text-[10px]`}>
+                                                                <MapPinOff size={10} /> {venueTag.long}
+                                                            </span>
+                                                        )}
                                                         <p className="text-xs text-textMuted mt-1 flex items-center gap-1.5">
                                                             <Clock size={12} className="shrink-0" />
                                                             <span className="truncate">
@@ -826,6 +862,11 @@ const LandingPage: React.FC = () => {
                                             <div>
                                                 <p className="text-sm font-semibold text-textPrimary">{selectedEvent.venueName}</p>
                                                 <p className="text-xs text-textSecondary">Venue</p>
+                                                {getVenueTag(selectedEvent) && (
+                                                    <span className={`${VENUE_TAG_CLASS} mt-1 px-1.5 py-0.5 text-[10px]`}>
+                                                        <MapPinOff size={10} /> {getVenueTag(selectedEvent)?.long}
+                                                    </span>
+                                                )}
                                             </div>
                                         </div>
 
@@ -910,6 +951,7 @@ const LandingPage: React.FC = () => {
                                         {[...selectedDayInfo.events].sort((a, b) => a.startTime.getTime() - b.startTime.getTime()).map(event => {
                                             const c = getColor(event.eventType);
                                             const isMultiDay = !isSameDay(event.startTime, event.endTime);
+                                            const venueTag = getVenueTag(event);
                                             return (
                                                 <button
                                                     key={event.id}
@@ -934,6 +976,11 @@ const LandingPage: React.FC = () => {
                                                             : `${formatTime(event.startTime)} – ${formatTime(event.endTime)}`
                                                         }
                                                     </p>
+                                                    {venueTag && (
+                                                        <span className={`${VENUE_TAG_CLASS} mt-1.5 px-1.5 py-0.5 text-[10px]`}>
+                                                            <MapPinOff size={10} /> {venueTag.long}
+                                                        </span>
+                                                    )}
                                                 </button>
                                             );
                                         })}
