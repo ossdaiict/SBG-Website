@@ -6,6 +6,7 @@ export const CACHE_KEYS = {
   venues: 'venues',
   clubs: 'clubs',
   publicBookings: 'public_bookings',
+  settings: 'settings',
 } as const;
 
 export function invalidatePublicBookings() {
@@ -20,6 +21,10 @@ export function invalidateVenues() {
   cache.del(CACHE_KEYS.venues);
 }
 
+export function invalidateSettings() {
+  cache.del(CACHE_KEYS.settings);
+}
+
 export function invalidatePublicData() {
-  cache.del([CACHE_KEYS.venues, CACHE_KEYS.clubs, CACHE_KEYS.publicBookings]);
+  cache.del([CACHE_KEYS.venues, CACHE_KEYS.clubs, CACHE_KEYS.publicBookings, CACHE_KEYS.settings]);
 }

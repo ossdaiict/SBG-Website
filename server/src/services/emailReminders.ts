@@ -1,57 +1,86 @@
 import cron from 'node-cron';
 import { db, dbProvider } from '../db';
+import { getPolicySettings } from './policySettings';
 
 export const startCronJobs = () => {
-  // Run every day at 10:00 AM
-  cron.schedule('0 10 * * *', async () => {
-    console.log('Running daily event report reminder check...');
-    try {
-      // Send reminder if:
-      // 1. Exactly 7 days have passed since the event ended, OR
-      // 2. It's the 1st day of a new month and the event ended in a prior month
-      const query = `
-        SELECT e.name, c.email
-        FROM events e
-        JOIN clubs c ON e.club_id = c.id
-        LEFT JOIN event_reports er ON e.id = er.event_id
-        WHERE e.status = 'active'
-          AND e.event_type IN ('open_all', 'co_curricular')
-          AND e.report_exempt = false
-          AND er.id IS NULL
-          AND (
-            -- Condition 1: Exactly 3, 7, 10, or 15 days after the event ended
-            CURRENT_DATE IN (
-              (COALESCE(e.end_date, e.date) + INTERVAL '3 days')::DATE,
-              (COALESCE(e.end_date, e.date) + INTERVAL '7 days')::DATE,
-              (COALESCE(e.end_date, e.date) + INTERVAL '10 days')::DATE,
-              (COALESCE(e.end_date, e.date) + INTERVAL '15 days')::DATE
-            )
-            OR
-            -- Condition 2: First day of the new month, event ended in a previous month
-            (
-              EXTRACT(DAY FROM CURRENT_DATE) = 1
-              AND COALESCE(e.end_date, e.date) < DATE_TRUNC('month', CURRENT_DATE)
-            )
+  // Run every day at 10:00 AM IST
+  cron.schedule(
+    '0 10 * * *',
+    async () => {
+      console.log('Running daily event report reminder check...');
+      const client = await db.connect();
+      try {
+        await client.query('SET statement_timeout = 10000');
+        const policy = await getPolicySettings();
+
+        // Evaluate all dates in Asia/Kolkata (IST) so UTC containers never shift day boundaries
+        const query = `
+          WITH ist_events AS (
+            SELECT
+              e.id,
+              e.name,
+              c.email,
+              (NOW() AT TIME ZONE 'Asia/Kolkata')::DATE AS today_ist,
+              (COALESCE(e.end_date, e.date) AT TIME ZONE 'Asia/Kolkata')::DATE AS end_date_ist
+            FROM events e
+            JOIN clubs c ON e.club_id = c.id
+            LEFT JOIN event_reports er ON e.id = er.event_id
+            WHERE e.status = 'active'
+              AND e.event_type IN ('open_all', 'co_curricular')
+              AND e.report_exempt = false
+              AND er.id IS NULL
           )
-      `;
+          SELECT
+            id,
+            name,
+            email,
+            (today_ist - end_date_ist) AS days_since_end,
+            (
+              (today_ist - end_date_ist) > $1
+              OR (
+                EXTRACT(DAY FROM today_ist) = 1
+                AND end_date_ist < DATE_TRUNC('month', today_ist)::DATE
+              )
+            ) AS is_overdue
+          FROM ist_events
+          WHERE (today_ist - end_date_ist) = ANY($2::int[])
+             OR (
+               EXTRACT(DAY FROM today_ist) = 1
+               AND end_date_ist < DATE_TRUNC('month', today_ist)::DATE
+             )
+        `;
 
-      const { rows } = await db.query(query);
-
-      for (const row of rows) {
-        // Send email to club
-        console.log(`Sending reminder email to ${row.email} for event ${row.name}`);
-        
-        // Dynamic import to avoid circular dependencies if any, though regular import is fine too.
+        const { rows } = await client.query(query, [policy.reportDeadlineDays, policy.reportReminderDays]);
         const { sendEventReportReminderEmail } = await import('./email');
-        await sendEventReportReminderEmail(row.email, row.name);
-      }
-    } catch (error) {
-      console.error('Error running event report reminder cron:', error);
-    }
-  });
 
-  // Run every day at 2:00 AM to clean up old notifications
-  cron.schedule('0 2 * * *', async () => {
+        for (const row of rows) {
+          const daysSinceEnd = Number(row.days_since_end);
+          const isOverdue = Boolean(row.is_overdue);
+          const label = isOverdue ? 'overdue (deadline missed)' : 'reminder';
+
+          console.log(`Sending ${label} email to ${row.email} for event ${row.name} (${daysSinceEnd} days since end)`);
+          const result = await sendEventReportReminderEmail(row.email, row.name, {
+            isOverdue,
+            daysSinceEnd,
+            eventId: row.id,
+          });
+          if (!result.sent) {
+            console.error(`Failed to send ${label} email to ${row.email} for event ${row.name}:`, result.error || 'Unknown error');
+          }
+        }
+      } catch (error) {
+        console.error('Error running event report reminder cron:', error);
+      } finally {
+        client.release(true);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+
+  // Run every day at 2:00 AM IST to clean up old notifications
+  cron.schedule(
+    '0 2 * * *',
+    async () => {
     console.log('Running daily notification cleanup...');
     const client = await db.connect();
     try {
@@ -66,7 +95,7 @@ export const startCronJobs = () => {
     } finally {
       client.release(true); // Destroy socket so it never sits idle
     }
-  });
+  }, { timezone: 'Asia/Kolkata' });
   // Run every 2 hours on Neon (to allow auto-suspend), or every 15 minutes on other providers
   const autoRejectSchedule = dbProvider === 'neon' ? '0 */2 * * *' : '*/15 * * * *';
   cron.schedule(autoRejectSchedule, async () => {

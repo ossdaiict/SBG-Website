@@ -5,7 +5,8 @@ import { db, withTransaction } from '../db';
 import authMiddleware, { adminOnly } from '../middleware/auth';
 import { io } from '../server';
 import { createNotification } from '../services/notification';
-import { CO_CURRICULAR_LIMIT, countCoCurricularBookings, getSemesterRange } from '../services/semesterUtils';
+import { countCoCurricularBookings, getSemesterRange } from '../services/semesterUtils';
+import { getPolicySettings } from '../services/policySettings';
 
 const router = express.Router();
 
@@ -468,12 +469,13 @@ router.put('/bookings/:id', async (req, res) => {
     const finalEndTime = end_time !== undefined ? end_time : existing.end_time;
 
     if (finalStatus === 'approved' && existing.event_type === 'co_curricular') {
+      const policy = await getPolicySettings();
       const eventDate = new Date(finalStartTime);
       const { start: semStart, end: semEnd } = getSemesterRange(eventDate);
       const count = await countCoCurricularBookings(existing.club_id, semStart, semEnd, id);
-      if (count >= CO_CURRICULAR_LIMIT) {
+      if (count >= policy.coCurricularLimit) {
         await client.query('ROLLBACK');
-        return res.status(400).json({ error: `This club has already booked ${CO_CURRICULAR_LIMIT} co-curricular events.` });
+        return res.status(400).json({ error: `This club has already booked ${policy.coCurricularLimit} co-curricular events.` });
       }
     }
 
@@ -989,6 +991,29 @@ router.post('/venues', async (req, res) => {
     );
     invalidateVenues();
     return res.status(201).json(rows[0]);
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+router.patch('/venues/bulk-status', async (req, res) => {
+  const { venue_ids, is_active } = req.body || {};
+  if (!Array.isArray(venue_ids) || venue_ids.length === 0 || typeof is_active !== 'boolean') {
+    return res.status(400).json({ error: 'venue_ids array and boolean is_active are required' });
+  }
+
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!venue_ids.every((id: unknown) => typeof id === 'string' && uuidRegex.test(id))) {
+    return res.status(400).json({ error: 'Invalid venue ID format' });
+  }
+
+  try {
+    const { rows } = await db.query(
+      'UPDATE venues SET is_active = $1 WHERE id = ANY($2::uuid[]) RETURNING *',
+      [is_active, venue_ids]
+    );
+    invalidateVenues();
+    return res.json({ updatedCount: rows.length, venues: rows });
   } catch (error: any) {
     return res.status(500).json({ error: error.message });
   }

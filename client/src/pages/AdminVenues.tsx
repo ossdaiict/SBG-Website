@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { CheckCircle2, ChevronLeft, ChevronRight, Edit2, MapPin, Plus, Trash2, Users, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, ChevronLeft, ChevronRight, Edit2, Layers, MapPin, Plus, Trash2, Users, XCircle } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { Button } from '../components/ui/button';
 import {
@@ -25,6 +25,9 @@ const AdminVenues: React.FC = () => {
   
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
+  const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
+  const [selectedVenueIds, setSelectedVenueIds] = useState<Set<string>>(() => new Set());
+  const [isBulkUpdating, setIsBulkUpdating] = useState(false);
   
   const [formData, setFormData] = useState({
     name: '',
@@ -156,6 +159,44 @@ const AdminVenues: React.FC = () => {
   const startIndex = (currentPage - 1) * itemsPerPage;
   const paginatedVenues = venues.slice(startIndex, startIndex + itemsPerPage);
 
+  const toggleSelectVenue = (id: string) => {
+    setSelectedVenueIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleOpenBulkModal = () => {
+    setSelectedVenueIds(new Set());
+    setIsBulkModalOpen(true);
+  };
+
+  const handleBulkStatus = async (isActive: boolean) => {
+    const ids = Array.from(selectedVenueIds);
+    if (ids.length === 0) return;
+
+    const prevVenues = venues;
+    setIsBulkUpdating(true);
+    try {
+      setVenues((prev) => prev.map((v) => (selectedVenueIds.has(v.id) ? { ...v, is_active: isActive } : v)));
+      await apiRequest('/api/admin/venues/bulk-status', {
+        method: 'PATCH',
+        auth: true,
+        body: { venue_ids: ids, is_active: isActive },
+      });
+      toastSuccess(`${ids.length} venue(s) marked as ${isActive ? 'Active' : 'Inactive'}`);
+      setSelectedVenueIds(new Set());
+      setIsBulkModalOpen(false);
+    } catch (error) {
+      setVenues(prevVenues);
+      toastError(error, 'Failed to update selected venues');
+    } finally {
+      setIsBulkUpdating(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -163,9 +204,14 @@ const AdminVenues: React.FC = () => {
           <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tighter text-textPrimary leading-tight">Manage Venues</h1>
           <p className="text-textSecondary mt-1 text-sm font-medium">Add, edit, enable, disable, or remove venues available for booking.</p>
         </div>
-        <Button onClick={() => handleOpenModal()} className="gap-2">
-          <Plus size={16} /> Add Venue
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" onClick={handleOpenBulkModal} className="gap-2">
+            <Layers size={16} /> Bulk Status
+          </Button>
+          <Button onClick={() => handleOpenModal()} className="gap-2">
+            <Plus size={16} /> Add Venue
+          </Button>
+        </div>
       </div>
 
       <div className="bg-card border border-borderSoft rounded-2xl shadow-sm overflow-hidden">
@@ -377,6 +423,126 @@ const AdminVenues: React.FC = () => {
           <DialogFooter>
             <Button variant="outline" onClick={handleCloseModal}>Cancel</Button>
             <Button onClick={handleSaveVenue}>Save Venue</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={isBulkModalOpen} onOpenChange={setIsBulkModalOpen}>
+        <DialogContent className="sm:max-w-lg rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Layers size={18} className="text-brand" />
+              Bulk Update Venue Status
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-textMuted">
+                {selectedVenueIds.size} of {venues.length} selected
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setSelectedVenueIds(new Set(venues.map((v) => v.id)))}
+                >
+                  All
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  onClick={() =>
+                    setSelectedVenueIds(new Set(venues.filter((v) => v.is_active !== false).map((v) => v.id)))
+                  }
+                >
+                  Only Active
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  onClick={() =>
+                    setSelectedVenueIds(new Set(venues.filter((v) => v.is_active === false).map((v) => v.id)))
+                  }
+                >
+                  Only Inactive
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs text-textMuted"
+                  onClick={() => setSelectedVenueIds(new Set())}
+                >
+                  Clear
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[300px] overflow-y-auto pr-1">
+              {venues.map((venue) => {
+                const isActive = venue.is_active !== false;
+                const isSelected = selectedVenueIds.has(venue.id);
+                return (
+                  <button
+                    key={venue.id}
+                    type="button"
+                    onClick={() => toggleSelectVenue(venue.id)}
+                    className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      isSelected
+                        ? 'border-brand bg-brand/10 shadow-xs'
+                        : 'border-borderSoft bg-card hover:bg-hoverSoft/50'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-textPrimary truncate">{venue.name}</p>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                          isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-zinc-500'
+                        }`}
+                      >
+                        {isActive ? 'Active' : 'Inactive'}
+                      </span>
+                    </div>
+                    <span
+                      className={`h-5 w-5 shrink-0 rounded-full flex items-center justify-center border transition-colors ${
+                        isSelected
+                          ? 'bg-brand border-brand text-white'
+                          : 'border-borderSoft bg-bgMain'
+                      }`}
+                    >
+                      {isSelected && <Check size={12} strokeWidth={3} />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <DialogFooter className="flex-col sm:flex-row gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isBulkUpdating || selectedVenueIds.size === 0}
+              onClick={() => handleBulkStatus(false)}
+              className="gap-1.5"
+            >
+              <XCircle size={14} /> Mark Inactive
+            </Button>
+            <Button
+              type="button"
+              disabled={isBulkUpdating || selectedVenueIds.size === 0}
+              onClick={() => handleBulkStatus(true)}
+              className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+            >
+              <CheckCircle2 size={14} /> Mark Active
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

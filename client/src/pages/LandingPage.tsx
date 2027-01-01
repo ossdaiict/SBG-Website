@@ -664,7 +664,7 @@ const LandingPage: React.FC = () => {
                                                             }}
                                                             title={we.event.eventName}
                                                         >
-                                                            <span className="truncate w-full inline-block leading-none">
+                                                            <span className="truncate w-full inline-block leading-normal">
                                                                 {(we.isStart || we.startCol === 1) && (
                                                                     <>
                                                                         {we.event.eventName}

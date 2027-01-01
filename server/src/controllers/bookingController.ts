@@ -8,6 +8,7 @@ import { invalidatePublicBookings } from '../cache';
 import { io } from '../server';
 import { checkPendingEventReports } from '../services/eventReportService';
 import { createBookingPendingNotifications } from '../services/notification';
+import { formatMinutes12h, getPolicySettings } from '../services/policySettings';
 
 type EventType = 'co_curricular' | 'open_all' | 'closed_club' | 'meet';
 
@@ -23,12 +24,7 @@ type BookingRequestBody = {
   bookingName?: string;
 };
 
-const MIN_DAYS_BY_EVENT: Record<EventType, number> = {
-  co_curricular: 14,
-  open_all: 20,
-  closed_club: 0,
-  meet: 0,
-};
+const VALID_EVENT_TYPES: EventType[] = ['co_curricular', 'open_all', 'closed_club', 'meet'];
 
 const isValidDate = (value: string) => {
   const date = new Date(value);
@@ -36,10 +32,17 @@ const isValidDate = (value: string) => {
 };
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
-const RESTRICTED_START_MINUTES = 8 * 60; // 8:00 AM
-const RESTRICTED_END_MINUTES = 19 * 60; // 7:00 PM
 
-const violatesRestrictedWeekdayHours = (startUtc: Date, endUtc: Date) => {
+const violatesRestrictedHoursForDayType = (
+  startUtc: Date,
+  endUtc: Date,
+  restrictedStartMinutes: number,
+  restrictedEndMinutes: number,
+  target: 'weekday' | 'weekend'
+) => {
+  if (restrictedStartMinutes >= restrictedEndMinutes) {
+    return false;
+  }
   const startIst = new Date(startUtc.getTime() + IST_OFFSET_MS);
   const endIst = new Date(endUtc.getTime() + IST_OFFSET_MS);
 
@@ -52,8 +55,9 @@ const violatesRestrictedWeekdayHours = (startUtc: Date, endUtc: Date) => {
   while (cursor <= lastDay) {
     const dayOfWeek = cursor.getUTCDay();
     const isWeekday = dayOfWeek >= 1 && dayOfWeek <= 5;
+    const matchesDayType = target === 'weekday' ? isWeekday : !isWeekday;
 
-    if (isWeekday) {
+    if (matchesDayType) {
       const dayStart = new Date(cursor);
       const dayEnd = new Date(cursor);
       dayEnd.setUTCDate(dayEnd.getUTCDate() + 1);
@@ -66,8 +70,8 @@ const violatesRestrictedWeekdayHours = (startUtc: Date, endUtc: Date) => {
         const segmentEndMinutes = (segmentEnd.getTime() - dayStart.getTime()) / 60000;
 
         const overlapsRestrictedHours =
-          segmentStartMinutes < RESTRICTED_END_MINUTES &&
-          segmentEndMinutes > RESTRICTED_START_MINUTES;
+          segmentStartMinutes < restrictedEndMinutes &&
+          segmentEndMinutes > restrictedStartMinutes;
 
         if (overlapsRestrictedHours) {
           return true;
@@ -196,7 +200,7 @@ export const createBooking = async (req: Request, res: Response) => {
     }
   }
 
-  if (!Object.keys(MIN_DAYS_BY_EVENT).includes(eventType)) {
+  if (!VALID_EVENT_TYPES.includes(eventType)) {
     return res.status(400).json({ error: 'Invalid eventType' });
   }
 
@@ -211,25 +215,50 @@ export const createBooking = async (req: Request, res: Response) => {
     }
   }
 
-  const earliestStart = new Date(Math.min(...timeSlots.map(s => new Date(s.startTime).getTime())));
-  let issueFlag: string | null = null;
+  const policy = await getPolicySettings();
+  const minDaysByEvent: Record<EventType, number> = {
+    co_curricular: policy.coCurricularAdvanceDays,
+    open_all: policy.openAllAdvanceDays,
+    closed_club: policy.closedClubAdvanceDays,
+    meet: policy.meetAdvanceDays,
+  };
 
-  const violatesRestricted = timeSlots.some(slot => violatesRestrictedWeekdayHours(new Date(slot.startTime), new Date(slot.endTime)));
-  if (violatesRestricted) {
-    issueFlag = 'Violates restricted weekday hours (8:00 AM - 7:00 PM IST)';
+  const earliestStart = new Date(Math.min(...timeSlots.map(s => new Date(s.startTime).getTime())));
+  const issueFlags: string[] = [];
+
+  const violatesWeekday = timeSlots.some(slot =>
+    violatesRestrictedHoursForDayType(
+      new Date(slot.startTime),
+      new Date(slot.endTime),
+      policy.restrictedStartMinutes,
+      policy.restrictedEndMinutes,
+      'weekday'
+    )
+  );
+  if (violatesWeekday) {
+    issueFlags.push(`Violates restricted weekday hours (${formatMinutes12h(policy.restrictedStartMinutes)} - ${formatMinutes12h(policy.restrictedEndMinutes)} IST)`);
+  }
+
+  const violatesWeekend = timeSlots.some(slot =>
+    violatesRestrictedHoursForDayType(
+      new Date(slot.startTime),
+      new Date(slot.endTime),
+      policy.weekendStartMinutes,
+      policy.weekendEndMinutes,
+      'weekend'
+    )
+  );
+  if (violatesWeekend) {
+    issueFlags.push(`Violates restricted weekend hours (${formatMinutes12h(policy.weekendStartMinutes)} - ${formatMinutes12h(policy.weekendEndMinutes)} IST)`);
   }
 
   const daysGap = (earliestStart.getTime() - Date.now()) / (1000 * 60 * 60 * 24);
-  const requiredDays = MIN_DAYS_BY_EVENT[eventType];
+  const requiredDays = minDaysByEvent[eventType];
   if (requiredDays > 0 && daysGap < requiredDays) {
     const displayDays = Math.max(0, Math.floor(daysGap));
-    const gapMsg = `Short notice booking (${displayDays} days advance). Requires ${requiredDays} days advance notice.`;
-    if (!issueFlag) {
-      issueFlag = gapMsg;
-    } else {
-      issueFlag += ` | ${gapMsg}`;
-    }
+    issueFlags.push(`Short notice booking (${displayDays} days advance). Requires ${requiredDays} days advance notice.`);
   }
+  const issueFlag: string | null = issueFlags.length > 0 ? issueFlags.join(' | ') : null;
 
   const client = await db.connect();
   let released = false;
@@ -607,32 +636,53 @@ export const updateBookingTimings = async (req: Request, res: Response) => {
       }
     }
 
-    if (!eventType || !Object.keys(MIN_DAYS_BY_EVENT).includes(eventType)) {
+    if (!eventType || !VALID_EVENT_TYPES.includes(eventType)) {
       return res.status(400).json({ error: 'Invalid or missing event type for booking' });
     }
 
     // Constraint evaluation
     const earliestStart = new Date(startTime);
-    let issueFlag: string | null = null;
+    const issueFlags: string[] = [];
 
     if (!isAdmin) {
-      const violatesRestricted = violatesRestrictedWeekdayHours(new Date(startTime), new Date(endTime));
-      if (violatesRestricted) {
-        issueFlag = 'Violates restricted weekday hours (8:00 AM - 7:00 PM IST)';
+      const policy = await getPolicySettings();
+      const minDaysByEvent: Record<EventType, number> = {
+        co_curricular: policy.coCurricularAdvanceDays,
+        open_all: policy.openAllAdvanceDays,
+        closed_club: policy.closedClubAdvanceDays,
+        meet: policy.meetAdvanceDays,
+      };
+
+      const violatesWeekday = violatesRestrictedHoursForDayType(
+        new Date(startTime),
+        new Date(endTime),
+        policy.restrictedStartMinutes,
+        policy.restrictedEndMinutes,
+        'weekday'
+      );
+      if (violatesWeekday) {
+        issueFlags.push(`Violates restricted weekday hours (${formatMinutes12h(policy.restrictedStartMinutes)} - ${formatMinutes12h(policy.restrictedEndMinutes)} IST)`);
+      }
+
+      const violatesWeekend = violatesRestrictedHoursForDayType(
+        new Date(startTime),
+        new Date(endTime),
+        policy.weekendStartMinutes,
+        policy.weekendEndMinutes,
+        'weekend'
+      );
+      if (violatesWeekend) {
+        issueFlags.push(`Violates restricted weekend hours (${formatMinutes12h(policy.weekendStartMinutes)} - ${formatMinutes12h(policy.weekendEndMinutes)} IST)`);
       }
 
       const daysGap = (earliestStart.getTime() - Date.now()) / (1000 * 60 * 60 * 24);
-      const requiredDays = MIN_DAYS_BY_EVENT[eventType];
+      const requiredDays = minDaysByEvent[eventType];
       if (requiredDays > 0 && daysGap < requiredDays) {
         const displayDays = Math.max(0, Math.floor(daysGap));
-        const gapMsg = `Short notice booking (${displayDays} days advance). Requires ${requiredDays} days advance notice.`;
-        if (!issueFlag) {
-          issueFlag = gapMsg;
-        } else {
-          issueFlag += ` | ${gapMsg}`;
-        }
+        issueFlags.push(`Short notice booking (${displayDays} days advance). Requires ${requiredDays} days advance notice.`);
       }
     }
+    const issueFlag: string | null = issueFlags.length > 0 ? issueFlags.join(' | ') : null;
 
     // Same fix applied here: this endpoint has the identical check-then-write
     // shape (performVenueConflictCheck, then separate UPDATE queries), so it
