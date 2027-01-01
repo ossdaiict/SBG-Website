@@ -1,40 +1,6 @@
 import { cn } from "@/lib/utils";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-    Archive,
-    BarChart3,
-    Calendar,
-    CalendarDays,
-    CalendarPlus,
-    Check,
-    ChevronsUpDown,
-    ClipboardList,
-    FileText,
-    Home,
-    Key,
-    ListTodo,
-    LogOut,
-    MapPin,
-    Megaphone,
-    Menu,
-    ShieldCheck,
-    UserPlus,
-    Users
-} from 'lucide-react';
-import React from 'react';
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { toast } from 'sonner';
-import { AddAccountDialog } from '../components/AddAccountDialog';
-import { ChangePasswordModal } from '../components/ChangePasswordModal';
-import { GdgFooterCredit } from '../components/GdgFooterCredit';
-import { Logo } from '../components/Logo';
-import { ThemeToggle } from '../components/theme-toggle';
-import { Avatar, AvatarFallback, AvatarImage } from '../components/ui/avatar';
-import { Button } from '../components/ui/button';
-import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
-import { Sheet, SheetContent, SheetTitle } from '../components/ui/sheet';
-import { getSocket } from '../lib/socket';
-import { User } from '../types';
   Archive,
   BarChart3,
   Calendar,
@@ -49,6 +15,7 @@ import { User } from '../types';
   ListTodo,
   LogOut,
   MapPin,
+  Megaphone,
   Menu,
   ShieldCheck,
   SlidersHorizontal,
@@ -86,16 +53,6 @@ interface LayoutProps {
 }
 
 const adminLinks = [
-  { to: '/', label: 'Dashboard', short: 'Home', icon: ShieldCheck, end: true },
-  { to: '/admin/requests', label: 'Slot Requests', short: 'Slots', icon: ClipboardList },
-  { to: '/admin/event-requests', label: 'Event Registrations', short: 'Events', icon: CalendarDays },
-  { to: '/admin/event-reports', label: 'Event Reports', short: 'Reports', icon: FileText },
-  { to: '/admin/clubs', label: 'Clubs', short: 'Clubs', icon: Users },
-  { to: '/admin/venues', label: 'Venues', short: 'Venues', icon: MapPin },
-  { to: '/members', label: 'Members', short: 'Members', icon: Users },
-  { to: '/admin/analytics', label: 'Analytics', short: 'Stats', icon: BarChart3 },
-  { to: '/manage-updates', label: 'Committee Updates', short: 'Updates', icon: Megaphone },
-  { to: '/archives', label: 'Archives', short: 'Archives', icon: Archive },
   { to: "/", label: "Dashboard", short: "Home", icon: ShieldCheck, end: true },
   {
     to: "/admin/requests",
@@ -129,6 +86,12 @@ const adminLinks = [
     label: "Analytics",
     short: "Stats",
     icon: BarChart3,
+  },
+  {
+    to: "/manage-updates",
+    label: "Committee Updates",
+    short: "Updates",
+    icon: Megaphone,
   },
   { to: "/archives", label: "Archives", short: "Archives", icon: Archive },
 ];
