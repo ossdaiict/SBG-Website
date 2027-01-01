@@ -15,6 +15,7 @@ import {
   ListTodo,
   LogOut,
   MapPin,
+  Megaphone,
   Menu,
   ShieldCheck,
   SlidersHorizontal,
@@ -85,6 +86,12 @@ const adminLinks = [
     label: "Analytics",
     short: "Stats",
     icon: BarChart3,
+  },
+  {
+    to: "/manage-updates",
+    label: "Committee Updates",
+    short: "Updates",
+    icon: Megaphone,
   },
   { to: "/archives", label: "Archives", short: "Archives", icon: Archive },
 ];
@@ -240,50 +247,29 @@ const Layout: React.FC<LayoutProps> = ({
       ? "Committee"
       : "Club";
 
-  const links =
-    user.role === "club"
-      ? [
-          {
-            to: "/",
-            label: `${clubLabel} Portal`,
-            short: "Home",
-            icon: Home,
-            end: true,
-          },
-          {
-            to: "/book",
-            label: "Book Venue",
-            short: "Book",
-            icon: CalendarPlus,
-          },
-          {
-            to: "/my-bookings",
-            label: "My Bookings",
-            short: "Bookings",
-            icon: ListTodo,
-          },
-          {
-            to: "/manage-events",
-            label: "Manage Events",
-            short: "Events",
-            icon: Calendar,
-          },
-          {
-            to: "/event-reports",
-            label: "Event Reports",
-            short: "Reports",
-            icon: FileText,
-          },
-          { to: "/members", label: "Members", short: "Members", icon: Users },
-          {
-            to: "/archives",
-            label: "Archives",
-            short: "Archives",
-            icon: Archive,
-          },
-          { to: "/policy", label: "Policy", short: "Policy", icon: FileText },
-        ]
-      : adminLinks;
+  const isCommitteeAccount =
+    user.role === 'club' &&
+    (user.organization_type?.toLowerCase() === 'committee' ||
+      user.name.toLowerCase().includes('committee'));
+
+  const links = user.role === 'club'
+    ? [
+        { to: '/', label: `${clubLabel} Portal`, short: 'Home', icon: Home, end: true },
+        { to: '/book', label: 'Book Venue', short: 'Book', icon: CalendarPlus },
+        { to: '/my-bookings', label: 'My Bookings', short: 'Bookings', icon: ListTodo },
+        { to: '/manage-events', label: 'Manage Events', short: 'Events', icon: Calendar },
+        { to: '/event-reports', label: 'Event Reports', short: 'Reports', icon: FileText },
+        {
+          to: isCommitteeAccount ? '/manage-updates' : '/committee-updates',
+          label: 'Committee Updates',
+          short: 'Updates',
+          icon: Megaphone,
+        },
+        { to: '/members', label: 'Members', short: 'Members', icon: Users },
+        { to: '/archives', label: 'Archives', short: 'Archives', icon: Archive },
+        { to: '/policy', label: 'Policy', short: 'Policy', icon: FileText },
+      ]
+    : adminLinks;
 
   // Bottom bar carries the four most-used destinations; the rest stay one tap
   // away behind "More", which opens the same drawer the sidebar uses.

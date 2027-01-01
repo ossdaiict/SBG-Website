@@ -90,8 +90,14 @@ export const startCronJobs = () => {
         WHERE created_at < CURRENT_TIMESTAMP - INTERVAL '7 days'
       `);
       console.log(`Deleted ${result.rowCount} notifications older than 7 days.`);
+
+      const updatesResult = await client.query(`
+        DELETE FROM public.committee_updates
+        WHERE created_at < CURRENT_TIMESTAMP - INTERVAL '1 year'
+      `);
+      console.log(`Deleted ${updatesResult.rowCount} committee updates older than 1 year.`);
     } catch (error) {
-      console.error('Error cleaning up old notifications:', error);
+      console.error('Error cleaning up old notifications or committee updates:', error);
     } finally {
       client.release(true); // Destroy socket so it never sits idle
     }

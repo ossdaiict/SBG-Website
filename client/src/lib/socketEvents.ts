@@ -12,4 +12,5 @@ export const SOCKET_EVENTS = {
     BOOKING_STATUS_CHANGED: 'booking:status_changed',
     EVENTS_UPDATED: 'events:updated',
     NOTIFICATIONS_UPDATED: 'notifications:updated',
+    COMMITTEE_UPDATES_UPDATED: 'committee_updates:updated',
 } as const;

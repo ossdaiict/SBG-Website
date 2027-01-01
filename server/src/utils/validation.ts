@@ -37,3 +37,24 @@ export function isValidClubLogoUrl(value: string): boolean {
     if (!trimmed) return false;
     return parseSafeImageDataUri(trimmed) !== null || isValidHttpUrl(trimmed);
 }
+
+/** Validates an optional committee update attachment URL (http/https external links only). */
+export function classifyUpdateAttachment(
+    value: string
+): { valid: true; type: 'image' | 'file' } | { valid: false } {
+    const trimmed = value.trim();
+    if (!trimmed) return { valid: false };
+
+    if (isValidHttpUrl(trimmed)) {
+        const lowerPath = (() => {
+            try {
+                return new URL(trimmed).pathname.toLowerCase();
+            } catch {
+                return '';
+            }
+        })();
+        const isImageUrl = /\.(png|jpe?g|webp|gif)$/.test(lowerPath);
+        return { valid: true, type: isImageUrl ? 'image' : 'file' };
+    }
+    return { valid: false };
+}

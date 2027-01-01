@@ -288,6 +288,7 @@ app.get('/api/health', async (req, res) => {
 });
 
 import archivesRoutes from './routes/archives';
+import committeeUpdatesRoutes from './routes/committeeUpdates';
 import eventReportsRoutes from './routes/eventReports';
 import eventsRoutes from './routes/events';
 import settingsRoutes from './routes/settings';
@@ -302,6 +303,7 @@ app.use('/api/events', eventsRoutes);
 app.use('/api/event-reports', eventReportsRoutes);
 app.use('/api/archives', archivesRoutes);
 app.use('/api/settings', settingsRoutes);
+app.use('/api/committee-updates', committeeUpdatesRoutes);
 
 // Start background cron jobs
 startCronJobs();

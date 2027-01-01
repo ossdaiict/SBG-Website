@@ -13,6 +13,8 @@ const Layout = React.lazy(() => import('./pages/Layout'));
 const Login = React.lazy(() => import('./pages/Login'));
 const AboutSBG = React.lazy(() => import('./pages/AboutSBG'));
 const ClubsCommitteesPage = React.lazy(() => import('./pages/ClubsCommitteesPage'));
+const CommitteeUpdatesPage = React.lazy(() => import('./pages/CommitteeUpdatesPage'));
+const ManageCommitteeUpdates = React.lazy(() => import('./pages/ManageCommitteeUpdates'));
 const NotFoundPage = React.lazy(() => import('./pages/NotFoundPage'));
 const ClubDashboard = React.lazy(() => import('./lib/ClubDashboard'));
 const AdminDashboard = React.lazy(() => import('./pages/AdminDashboard'));
@@ -235,6 +237,7 @@ const App: React.FC = () => {
               <Route element={<PublicLayout onGoToLogin={() => { window.location.href = '/login'; }} />}>
                 <Route path="/" element={<PageTitleWrapper title="Home | SBG DAU" description="Discover campus events, club activities, and book venues at DA-IICT. Official Student Body Government portal."><LandingPage /></PageTitleWrapper>} />
                 <Route path="/clubs-committees" element={<PageTitleWrapper title="Clubs & Committees | SBG DAU" description="Explore the diverse student clubs, committees, and organizations at DA-IICT."><ClubsCommitteesPage /></PageTitleWrapper>} />
+                <Route path="/committee-updates" element={<PageTitleWrapper title="Committee Updates | SBG DAU" description="Stay informed about ongoing work, progress, and updates from DA-IICT committees."><CommitteeUpdatesPage /></PageTitleWrapper>} />
                 <Route path="/about-sbg" element={<PageTitleWrapper title="About SBG | SBG DAU" description="Learn about the Student Body Government (SBG) and Election Commission (EC) at DA-IICT."><AboutSBG /></PageTitleWrapper>} />
               </Route>
               <Route path="*" element={<ProtectedRouteRedirect />} />
@@ -273,6 +276,8 @@ const App: React.FC = () => {
               <Route path="/manage-events" element={<PageTitleWrapper title="Manage Events | SBG DAU"><ManageEvents currentUser={user} /></PageTitleWrapper>} />
               <Route path="/event-reports" element={<PageTitleWrapper title="Event Reports | SBG DAU"><EventReports /></PageTitleWrapper>} />
               <Route path="/members" element={<PageTitleWrapper title="Members | SBG DAU"><ClubMembers user={user} /></PageTitleWrapper>} />
+              <Route path="/committee-updates" element={<PageTitleWrapper title="Committee Updates | SBG DAU"><CommitteeUpdatesPage /></PageTitleWrapper>} />
+              <Route path="/manage-updates" element={<PageTitleWrapper title="Manage Committee Updates | SBG DAU">{user.role === 'admin' || user.organization_type === 'committee' || user.name.toLowerCase().includes('committee') ? <ManageCommitteeUpdates user={user} /> : <Navigate to="/committee-updates" replace />}</PageTitleWrapper>} />
               <Route path="/policy" element={<PageTitleWrapper title="Policy | SBG DAU"><PolicyPage /></PageTitleWrapper>} />
 
               <Route path="/admin/requests" element={<PageTitleWrapper title="Slot Requests | SBG DAU">{user.role === 'admin' ? <AdminRequests /> : <Navigate to="/" replace />}</PageTitleWrapper>} />

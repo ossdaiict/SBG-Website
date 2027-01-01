@@ -113,6 +113,13 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ onGoToLogin }) => {
             >
               Clubs & Committees
             </Link>
+            <Link
+              to="/committee-updates"
+              onClick={() => setIsMobileMenuOpen(false)}
+              className={navItemClass("/committee-updates")}
+            >
+              Committee Updates
+            </Link>
           </nav>
         </div>
 
@@ -177,6 +184,13 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ onGoToLogin }) => {
                 className={mobileNavItemClass("/clubs-committees")}
               >
                 Clubs & Committees
+              </Link>
+              <Link
+                to="/committee-updates"
+                onClick={() => setIsMobileMenuOpen(false)}
+                className={mobileNavItemClass("/committee-updates")}
+              >
+                Committee Updates
               </Link>
               <Button
                 onClick={() => {
