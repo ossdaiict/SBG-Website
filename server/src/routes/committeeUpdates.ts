@@ -11,6 +11,7 @@ const MAX_TITLE_LENGTH = 200;
 const MAX_CONTENT_LENGTH = 10000;
 const MAX_ATTACHMENT_URL_LENGTH = 2048; // External http(s) URLs only (keeps DB storage lean)
 const MAX_ATTACHMENT_NAME_LENGTH = 255;
+const EDIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes after posting
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -391,7 +392,7 @@ router.put('/:id', authMiddleware, async (req, res) => {
     }
 
     const { rows: existingRows } = await db.query(
-      'SELECT id, club_id, title, content, attachment_url, attachment_name, attachment_type FROM public.committee_updates WHERE id = $1 AND is_active = true LIMIT 1',
+      'SELECT id, club_id, title, content, attachment_url, attachment_name, attachment_type, created_at FROM public.committee_updates WHERE id = $1 AND is_active = true LIMIT 1',
       [id]
     );
     if (existingRows.length === 0) {
@@ -406,6 +407,11 @@ router.put('/:id', authMiddleware, async (req, res) => {
       }
     } else if (req.user?.role !== 'admin') {
       return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    const elapsedMs = Date.now() - new Date(existing.created_at).getTime();
+    if (elapsedMs > EDIT_WINDOW_MS) {
+      return res.status(403).json({ error: 'Updates can only be edited within 10 minutes of posting.' });
     }
 
     const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
@@ -483,62 +489,11 @@ router.put('/:id', authMiddleware, async (req, res) => {
   }
 });
 
-/** Delete a committee update */
-router.delete('/:id', authMiddleware, async (req, res) => {
-  try {
-    const id = req.params.id;
-    if (!UUID_REGEX.test(id)) {
-      return res.status(400).json({ error: 'Invalid update id' });
-    }
-
-    const { rows: existingRows } = await db.query(
-      'SELECT id, club_id, title, content, attachment_url, attachment_name, attachment_type FROM public.committee_updates WHERE id = $1 AND is_active = true LIMIT 1',
-      [id]
-    );
-    if (existingRows.length === 0) {
-      return res.status(404).json({ error: 'Committee update not found' });
-    }
-
-    const existing = existingRows[0];
-    if (req.user?.role === 'club') {
-      const club = await getClubForUser(req);
-      if (!club || !isCommitteeClub(club) || club.id !== existing.club_id) {
-        return res.status(403).json({ error: 'You can only delete your own committee updates' });
-      }
-    } else if (req.user?.role !== 'admin') {
-      return res.status(403).json({ error: 'Forbidden' });
-    }
-
-    // Soft-delete so full tenure history remains preserved in the database for analysis.
-    await db.query(
-      'UPDATE public.committee_updates SET is_active = false, deleted_at = NOW(), updated_at = NOW() WHERE id = $1',
-      [id]
-    );
-
-    await writeUpdateLog({
-      updateId: id,
-      clubId: existing.club_id,
-      action: 'deleted',
-      actedBy: req.user?.id || null,
-      actedByEmail: req.user?.email || null,
-      actedByRole: req.user?.role || null,
-      previousData: {
-        title: existing.title,
-        content: existing.content,
-        attachment_url: existing.attachment_url,
-        attachment_name: existing.attachment_name,
-        attachment_type: existing.attachment_type,
-      },
-      newData: null,
-    });
-
-    io.emit('committee_updates:updated', { action: 'deleted', id, clubId: existing.club_id });
-
-    return res.json({ success: true });
-  } catch (err: unknown) {
-    console.error('Delete committee update error:', err);
-    return res.status(500).json({ error: 'Failed to delete committee update' });
-  }
+/** Deleting committee updates is disabled (only 10-minute edit window is allowed). */
+router.delete('/:id', authMiddleware, (_req, res) => {
+  return res.status(403).json({
+    error: 'Committee updates cannot be deleted. You can only edit an update within 10 minutes of posting.',
+  });
 });
 
 export default router;
