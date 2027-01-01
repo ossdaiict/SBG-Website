@@ -2,19 +2,13 @@ import type { PoolClient } from 'pg';
 import { db } from '../db';
 import { io } from '../server';
 import { createBookingPendingNotifications } from './notification';
+import { formatMinutes12h, getPolicySettings } from './policySettings';
 
 export type EventType = 'co_curricular' | 'open_all' | 'closed_club' | 'meet';
 
 export type TimeSlot = { startTime: string; endTime: string };
 
-type Venue = { id: string; name: string; category: string; capacity: number | null };
-
-export const MIN_DAYS_BY_EVENT: Record<EventType, number> = {
-  co_curricular: 14,
-  open_all: 20,
-  closed_club: 0,
-  meet: 0,
-};
+type Venue = { id: string; name: string; category: string; is_active: boolean | null };
 
 export const isValidDate = (value: string) => {
   const date = new Date(value);
@@ -22,10 +16,17 @@ export const isValidDate = (value: string) => {
 };
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
-const RESTRICTED_START_MINUTES = 8 * 60; // 8:00 AM
-const RESTRICTED_END_MINUTES = 19 * 60; // 7:00 PM
 
-const violatesRestrictedWeekdayHours = (startUtc: Date, endUtc: Date) => {
+const violatesRestrictedHoursForDayType = (
+  startUtc: Date,
+  endUtc: Date,
+  restrictedStartMinutes: number,
+  restrictedEndMinutes: number,
+  target: 'weekday' | 'weekend'
+) => {
+  if (restrictedStartMinutes >= restrictedEndMinutes) {
+    return false;
+  }
   const startIst = new Date(startUtc.getTime() + IST_OFFSET_MS);
   const endIst = new Date(endUtc.getTime() + IST_OFFSET_MS);
 
@@ -38,8 +39,9 @@ const violatesRestrictedWeekdayHours = (startUtc: Date, endUtc: Date) => {
   while (cursor <= lastDay) {
     const dayOfWeek = cursor.getUTCDay();
     const isWeekday = dayOfWeek >= 1 && dayOfWeek <= 5;
+    const matchesDayType = target === 'weekday' ? isWeekday : !isWeekday;
 
-    if (isWeekday) {
+    if (matchesDayType) {
       const dayStart = new Date(cursor);
       const dayEnd = new Date(cursor);
       dayEnd.setUTCDate(dayEnd.getUTCDate() + 1);
@@ -52,8 +54,8 @@ const violatesRestrictedWeekdayHours = (startUtc: Date, endUtc: Date) => {
         const segmentEndMinutes = (segmentEnd.getTime() - dayStart.getTime()) / 60000;
 
         const overlapsRestrictedHours =
-          segmentStartMinutes < RESTRICTED_END_MINUTES &&
-          segmentEndMinutes > RESTRICTED_START_MINUTES;
+          segmentStartMinutes < restrictedEndMinutes &&
+          segmentEndMinutes > restrictedStartMinutes;
 
         if (overlapsRestrictedHours) {
           return true;
@@ -79,22 +81,39 @@ export const validateTimeSlots = (timeSlots: TimeSlot[]): string | null => {
   return null;
 };
 
-/** Describes which venue rules a request breaks (restricted hours, short notice), or null if none. */
-export const computeIssueFlag = (timeSlots: TimeSlot[], eventType: EventType): string | null => {
-  const issues: string[] = [];
+/** Describes which booking policies a request breaks (restricted hours, short notice), or null if none. */
+export const computeIssueFlag = async (timeSlots: TimeSlot[], eventType: EventType): Promise<string | null> => {
+  const policy = await getPolicySettings();
+  const minDaysByEvent: Record<EventType, number> = {
+    co_curricular: policy.coCurricularAdvanceDays,
+    open_all: policy.openAllAdvanceDays,
+    closed_club: policy.closedClubAdvanceDays,
+    meet: policy.meetAdvanceDays,
+  };
+  const issueFlags: string[] = [];
 
-  if (timeSlots.some(slot => violatesRestrictedWeekdayHours(new Date(slot.startTime), new Date(slot.endTime)))) {
-    issues.push('Violates restricted weekday hours (8:00 AM - 7:00 PM IST)');
+  const restrictedHours = [
+    { target: 'weekday', start: policy.restrictedStartMinutes, end: policy.restrictedEndMinutes },
+    { target: 'weekend', start: policy.weekendStartMinutes, end: policy.weekendEndMinutes },
+  ] as const;
+  for (const { target, start, end } of restrictedHours) {
+    const violates = timeSlots.some(slot =>
+      violatesRestrictedHoursForDayType(new Date(slot.startTime), new Date(slot.endTime), start, end, target)
+    );
+    if (violates) {
+      issueFlags.push(`Violates restricted ${target} hours (${formatMinutes12h(start)} - ${formatMinutes12h(end)} IST)`);
+    }
   }
 
   const earliestStart = Math.min(...timeSlots.map(slot => new Date(slot.startTime).getTime()));
   const daysGap = (earliestStart - Date.now()) / (1000 * 60 * 60 * 24);
-  const requiredDays = MIN_DAYS_BY_EVENT[eventType];
-  if (daysGap < requiredDays) {
-    issues.push(`Short notice booking (${Math.floor(daysGap)} days advance). Requires ${requiredDays} days advance notice.`);
+  const requiredDays = minDaysByEvent[eventType];
+  if (requiredDays > 0 && daysGap < requiredDays) {
+    const displayDays = Math.max(0, Math.floor(daysGap));
+    issueFlags.push(`Short notice booking (${displayDays} days advance). Requires ${requiredDays} days advance notice.`);
   }
 
-  return issues.length > 0 ? issues.join(' | ') : null;
+  return issueFlags.length > 0 ? issueFlags.join(' | ') : null;
 };
 
 /**
@@ -103,7 +122,7 @@ export const computeIssueFlag = (timeSlots: TimeSlot[], eventType: EventType): s
  */
 export const lockVenues = async (client: any, venueIds: string[]): Promise<Venue[]> => {
   const { rows } = await client.query(
-    'SELECT id, category, capacity, name FROM venues WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE',
+    'SELECT id, category, name, is_active FROM venues WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE',
     [venueIds]
   );
   return rows;
@@ -122,7 +141,7 @@ export const performVenueConflictCheck = async (
   excludeIds?: string[],
   queryable: PoolClient | typeof db = db
 ) => {
-  if (!venueIds || venueIds.length === 0) return { conflict: false, message: '' };
+  if (!venueIds || venueIds.length === 0) return { conflict: false, message: '', conflictingVenueIds: [] as string[] };
 
   let query = `
     SELECT b.venue_id, v.name AS venue_name, c.name AS club_name
@@ -145,15 +164,17 @@ export const performVenueConflictCheck = async (
   const { rows: conflicts } = await queryable.query(query, params);
 
   if (conflicts.length > 0) {
+    const conflictingVenueIds = [...new Set(conflicts.map((c: any) => c.venue_id as string))];
     // Get unique venue names that have conflicts
     const conflictingVenueNames = [...new Set(conflicts.map((c: any) => `${c.venue_name || 'Unknown Venue'} (by ${c.club_name || 'Unknown Club'})`))];
     return {
       conflict: true,
+      conflictingVenueIds,
       message: `Conflict: The following venues are already booked during this time: ${conflictingVenueNames.join(', ')}`
     };
   }
 
-  return { conflict: false, message: '' };
+  return { conflict: false, message: '', conflictingVenueIds: [] as string[] };
 };
 
 /** Inserts one booking per venue per slot, all sharing a batch id. */
@@ -180,7 +201,7 @@ export const insertVenueBookings = async (
       const { rows } = await client.query(`
         INSERT INTO bookings (club_id, venue_id, start_time, end_time, status, user_id, expected_attendees, batch_id, event_id, issue_flag, permissions_link, booking_name)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-        RETURNING *
+        RETURNING id, venue_id, start_time, end_time, status
       `, [
         params.clubId,
         venue.id,

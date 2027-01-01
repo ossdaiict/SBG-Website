@@ -14,25 +14,39 @@ interface TimePickerProps {
     onChange: (time: string) => void;
     className?: string;
     hideIcon?: boolean;
+    id?: string;
 }
 
-export function TimePicker({ value, onChange, className, hideIcon = false }: TimePickerProps) {
-    const [hour, setHour] = React.useState<string>("12");
-    const [minute, setMinute] = React.useState<string>("00");
-    const [period, setPeriod] = React.useState<string>("PM");
+function parse24hTime(value?: string): { hour: string; minute: string; period: string } {
+    if (value) {
+        const [rawH, rawM] = value.split(":");
+        let h = parseInt(rawH, 10);
+        const m = parseInt(rawM, 10);
+        if (!isNaN(h) && !isNaN(m)) {
+            const period = h >= 12 ? "PM" : "AM";
+            h = h % 12 || 12;
+            return {
+                hour: h.toString().padStart(2, '0'),
+                minute: m.toString().padStart(2, '0'),
+                period,
+            };
+        }
+    }
+    return { hour: "12", minute: "00", period: "PM" };
+}
+
+export function TimePicker({ value, onChange, className, hideIcon = false, id }: TimePickerProps) {
+    const initial = React.useMemo(() => parse24hTime(value), []);
+    const [hour, setHour] = React.useState<string>(initial.hour);
+    const [minute, setMinute] = React.useState<string>(initial.minute);
+    const [period, setPeriod] = React.useState<string>(initial.period);
 
     React.useEffect(() => {
         if (value) {
-            const [rawH, rawM] = value.split(":");
-            let h = parseInt(rawH, 10);
-            const m = parseInt(rawM, 10);
-            
-            if (!isNaN(h) && !isNaN(m)) {
-                setPeriod(h >= 12 ? "PM" : "AM");
-                h = h % 12 || 12;
-                setHour(h.toString().padStart(2, '0'));
-                setMinute(m.toString().padStart(2, '0'));
-            }
+            const parsed = parse24hTime(value);
+            setHour(parsed.hour);
+            setMinute(parsed.minute);
+            setPeriod(parsed.period);
         }
     }, [value]);
 
@@ -60,7 +74,7 @@ export function TimePicker({ value, onChange, className, hideIcon = false }: Tim
                  {!hideIcon && <Clock className="mr-1.5 sm:mr-2 h-4 w-4 text-brand shrink-0" />}
                  <div className="flex items-center gap-1 w-full justify-between">
                      <Select value={hour} onValueChange={(v) => handleTimeChange(v, minute, period)}>
-                         <SelectTrigger className="h-8 sm:h-8 py-0 border-0 bg-transparent dark:bg-transparent px-0 focus:ring-0 focus:ring-offset-0 text-textPrimary font-semibold flex-1 shadow-none hover:bg-hoverSoft rounded-md transition-none text-center justify-center [&>svg]:hidden">
+                         <SelectTrigger id={id} aria-label="Select hour" className="h-8 sm:h-8 py-0 border-0 bg-transparent dark:bg-transparent px-0 focus:ring-0 focus:ring-offset-0 text-textPrimary font-semibold flex-1 shadow-none hover:bg-hoverSoft rounded-md transition-none text-center justify-center [&>svg]:hidden">
                              <SelectValue placeholder="HH" />
                          </SelectTrigger>
                          <SelectContent hideScrollButtons className="max-h-[200px]">
@@ -70,10 +84,10 @@ export function TimePicker({ value, onChange, className, hideIcon = false }: Tim
                          </SelectContent>
                      </Select>
                      
-                     <span className="text-textMuted font-bold">:</span>
+                     <span className="text-textMuted font-bold" aria-hidden="true">:</span>
                      
                      <Select value={minute} onValueChange={(v) => handleTimeChange(hour, v, period)}>
-                         <SelectTrigger className="h-8 sm:h-8 py-0 border-0 bg-transparent dark:bg-transparent px-0 focus:ring-0 focus:ring-offset-0 text-textPrimary font-semibold flex-1 shadow-none hover:bg-hoverSoft rounded-md transition-none text-center justify-center [&>svg]:hidden">
+                         <SelectTrigger aria-label="Select minute" className="h-8 sm:h-8 py-0 border-0 bg-transparent dark:bg-transparent px-0 focus:ring-0 focus:ring-offset-0 text-textPrimary font-semibold flex-1 shadow-none hover:bg-hoverSoft rounded-md transition-none text-center justify-center [&>svg]:hidden">
                              <SelectValue placeholder="MM" />
                          </SelectTrigger>
                          <SelectContent hideScrollButtons className="max-h-[200px]">
@@ -83,10 +97,10 @@ export function TimePicker({ value, onChange, className, hideIcon = false }: Tim
                          </SelectContent>
                      </Select>
                      
-                     <div className="w-px h-4 bg-borderSoft mx-1" />
+                     <div className="w-px h-4 bg-borderSoft mx-1" aria-hidden="true" />
                      
                      <Select value={period} onValueChange={(v) => handleTimeChange(hour, minute, v)}>
-                         <SelectTrigger className="h-8 sm:h-8 py-0 border-0 bg-transparent dark:bg-transparent px-0 focus:ring-0 focus:ring-offset-0 text-brand font-bold flex-1 shadow-none hover:bg-brand/10 rounded-md transition-none text-center justify-center [&>svg]:hidden">
+                         <SelectTrigger aria-label="Select AM or PM" className="h-8 sm:h-8 py-0 border-0 bg-transparent dark:bg-transparent px-0 focus:ring-0 focus:ring-offset-0 text-brand font-bold flex-1 shadow-none hover:bg-brand/10 rounded-md transition-none text-center justify-center [&>svg]:hidden">
                              <SelectValue placeholder="AM" />
                          </SelectTrigger>
                          <SelectContent hideScrollButtons>

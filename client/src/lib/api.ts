@@ -6,6 +6,7 @@ type ApiOptions = {
   body?: unknown;
   auth?: boolean;
   headers?: Record<string, string>;
+  cache?: RequestCache;
 };
 
 const getApiBaseUrl = () => {
@@ -22,7 +23,7 @@ const getJwtToken = () => {
 };
 
 export const apiRequest = async <T>(path: string, options: ApiOptions = {}): Promise<T> => {
-  const { method = 'GET', body, auth = false, headers = {} } = options;
+  const { method = 'GET', body, auth = false, headers = {}, cache } = options;
   const baseUrl = getApiBaseUrl();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const url = `${baseUrl}${normalizedPath}`;
@@ -46,6 +47,7 @@ export const apiRequest = async <T>(path: string, options: ApiOptions = {}): Pro
       method,
       headers: requestHeaders,
       credentials: 'include', // Automatically send and receive HttpOnly cookies
+      ...(cache ? { cache } : {}),
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch (err) {
@@ -93,6 +95,7 @@ export type ApiVenue = {
   category: string;
   capacity?: number | null;
   location?: string | null;
+  is_active?: boolean;
 };
 
 export type ApiClub = {
@@ -128,8 +131,8 @@ export const mapBooking = (booking: ApiBooking) => {
 
   return {
     id: booking.id,
-    eventName: booking.event_name,
-    bookingName: booking.booking_name,
+    eventName: booking.event_name || '',
+    bookingName: booking.booking_name || booking.event_name || (booking.event_type === 'closed_club' ? 'Internal Meeting' : 'Booking'),
     venueId: booking.venue_id,
     venueName: booking.venues?.name || booking.venue_id,
     clubName: booking.clubs?.name || booking.club_id,
@@ -213,11 +216,8 @@ export const groupBookings = (bookings: Booking[], venues: ApiVenue[] = []): Gro
         existing.bookings.push(b);
       }
 
-      // Re-calculate display venue names from the unique set of active bookings
-      const activeBookings = existing.bookings.filter(book => book.status !== 'rejected');
-      const bookingsForName = activeBookings.length > 0 ? activeBookings : existing.bookings;
-      
-      existing.venueName = bookingsForName
+      // Re-calculate display venue names from all requested bookings in the group
+      existing.venueName = existing.bookings
         .map(book => getVenueName(book.venueId, book))
         .filter((val, idx, self) => self.indexOf(val) === idx)
         .sort((a, b) => a.localeCompare(b))
@@ -228,16 +228,15 @@ export const groupBookings = (bookings: Booking[], venues: ApiVenue[] = []): Gro
       const allApproved = statuses.every(s => s === 'approved');
       const allRejected = statuses.every(s => s === 'rejected');
       const allPending = statuses.every(s => s === 'pending');
-      const anyApproved = statuses.some(s => s === 'approved');
-      const anyPending = statuses.some(s => s === 'pending');
 
-      if (allApproved || (anyApproved && !anyPending)) {
+      if (allApproved) {
         existing.status = 'approved';
       } else if (allRejected) {
         existing.status = 'rejected';
-      } else if (allPending || (!anyApproved && anyPending)) {
+      } else if (allPending) {
         existing.status = 'pending';
-      } else if (anyApproved && anyPending) {
+      } else {
+        // Mixed statuses across venues in this booking (e.g. approved + rejected, approved + pending, etc.)
         existing.status = 'partial';
       }
       

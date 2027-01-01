@@ -1,5 +1,4 @@
-import { motion } from 'framer-motion';
-import { Edit2, Lock, Plus, Trash2, Users } from 'lucide-react';
+import { Edit2, Lock, Plus, Trash2, Users, UserMinus } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Badge } from '../components/ui/badge';
@@ -83,6 +82,8 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
   const [isEmptying, setIsEmptying] = useState(false);
 
   const isClubUser = user?.role === 'club';
+  const isAdmin = user?.role === 'admin';
+  const editable = isClubUser || isAdmin;
   const getEntityType = () => {
     if (isClubUser && user?.name) {
       return user.name.toLowerCase().includes('committee') ? 'Committee' : 'Club';
@@ -188,6 +189,13 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
     setEditDialogOpen(true);
   };
 
+  const isEditingPastMember = Boolean(
+    editingMember &&
+      (editingMember.tenure_end_reason ||
+        (editingMember.tenure_end_date &&
+          new Date(editingMember.tenure_end_date) < new Date(new Date().setHours(0, 0, 0, 0))))
+  );
+
   const saveMember = async () => {
     setIsSaving(true);
     try {
@@ -195,9 +203,11 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
         await apiRequest<ClubMember>(`/api/club-members/${editingMember.id}`, {
           method: 'PATCH',
           auth: true,
-          body: formData,
+          body: isEditingPastMember
+            ? { tenure_end_reason: formData.tenure_end_reason || 'Tenure Ended' }
+            : formData,
         });
-        toastSuccess('Member details updated successfully');
+        toastSuccess(isEditingPastMember ? 'Departure reason updated successfully' : 'Member details updated successfully');
       } else {
         await apiRequest<ClubMember>('/api/club-members', {
           method: 'POST',
@@ -215,17 +225,16 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
     }
   };
 
-  const handleRemoveClick = (member: ClubMember) => {
-    const isMemberActive = !member.tenure_end_reason && (!member.tenure_end_date || new Date(member.tenure_end_date) >= new Date(new Date().setHours(0,0,0,0)));
-    if (isMemberActive) {
-      setMemberToResign(member);
-      setResignDate(toLocalISOString(new Date()));
-      setResignReason('Resigned');
-      setResignDialogOpen(true);
-    } else {
-      setMemberToDelete(member);
-      setDeleteDialogOpen(true);
-    }
+  const handleEndTenureClick = (member: ClubMember) => {
+    setMemberToResign(member);
+    setResignDate(toLocalISOString(new Date()));
+    setResignReason('Resigned');
+    setResignDialogOpen(true);
+  };
+
+  const handleDeleteClick = (member: ClubMember) => {
+    setMemberToDelete(member);
+    setDeleteDialogOpen(true);
   };
 
   const confirmResign = async () => {
@@ -259,11 +268,11 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
         method: 'DELETE',
         auth: true,
       });
-      toastSuccess('Member permanently removed from database');
+      toastSuccess('Member archived successfully');
       setDeleteDialogOpen(false);
       fetchMembers(user?.role === 'admin' ? selectedClubId : undefined);
     } catch (err) {
-      toastError(err, 'Failed to delete member');
+      toastError(err, 'Failed to archive member');
     } finally {
       setIsDeleting(false);
       setMemberToDelete(null);
@@ -290,17 +299,16 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
     }
   };
 
-  const DEFAULT_BADGE_STYLE = 'bg-slate-500/10 text-slate-500 border-slate-500/20';
+  const DEFAULT_BADGE_STYLE = 'bg-slate-500/10 text-slate-800 dark:text-slate-200 border-slate-500/20 font-medium';
 
   const getDesignationBadgeStyle = (des?: string) => {
     if (!des) return DEFAULT_BADGE_STYLE;
     const d = des.toLowerCase().trim();
-    if (d === 'convener') return 'bg-brand/10 text-brand border-brand/20';
-    if (d === 'dy. convener' || d === 'dy convener') return 'bg-orange-500/10 text-orange-600 border-orange-500/20';
-    if (d === 'core') return 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20';
-    if (d === 'extended core' || d === 'associate core') return DEFAULT_BADGE_STYLE;
-    if (d === 'others') return DEFAULT_BADGE_STYLE;
-    return 'bg-cyan-500/10 text-cyan-600 border-cyan-500/20'; // Special tags
+    if (d === 'convener') return 'bg-brand/10 text-brand dark:text-brandLink border-brand/20 font-semibold';
+    if (d === 'dy. convener' || d === 'dy convener') return 'bg-orange-500/10 text-orange-800 dark:text-orange-300 border-orange-500/20 font-medium';
+    if (d === 'core') return 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border-emerald-500/20 font-medium';
+    if (d === 'extended core' || d === 'associate core'|| d === 'others') return DEFAULT_BADGE_STYLE;
+    return 'bg-cyan-500/10 text-cyan-900 dark:text-cyan-200 border-cyan-500/20 font-medium'; // Special tags
   };
 
   const MemberRow = ({ member, editable }: { member: ClubMember; editable: boolean }) => (
@@ -339,17 +347,38 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
         </div>
       </div>
       {editable ? (
-        <div className="flex items-center gap-2 shrink-0">
-          <Button variant="outline" size="sm" onClick={() => openEdit(member)} className="rounded-lg">
-            <Edit2 size={14} className="mr-1.5" />
-            Edit
-          </Button>
+        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center mt-2 sm:mt-0">
+          {isClubUser && (
+            <Button 
+              variant="outline" 
+              size="sm" 
+              onClick={() => openEdit(member)} 
+              className="rounded-lg h-9 w-9 p-0" 
+              title="Edit Member"
+              aria-label={`Edit ${member.full_name}`}
+            >
+              <Edit2 size={14} />
+            </Button>
+          )}
+          {(!member.tenure_end_reason && (!member.tenure_end_date || new Date(member.tenure_end_date) >= new Date(new Date().setHours(0,0,0,0)))) && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => handleEndTenureClick(member)}
+              className="rounded-lg h-9 w-9 p-0 text-brand hover:text-brand hover:bg-brand/10 border-brand/20"
+              title="End Tenure"
+              aria-label={`End tenure for ${member.full_name}`}
+            >
+              <UserMinus size={14} />
+            </Button>
+          )}
           <Button
-            variant="ghost"
+            variant="outline"
             size="sm"
-            onClick={() => handleRemoveClick(member)}
-            className="rounded-lg h-9 w-9 p-0 text-textMuted hover:text-error hover:bg-error/10"
-            title="Delete/Remove Member"
+            onClick={() => handleDeleteClick(member)}
+            className="rounded-lg h-9 w-9 p-0 text-error hover:text-error hover:bg-error/10 border-error/20"
+            title="Delete Member"
+            aria-label={`Delete ${member.full_name}`}
           >
             <Trash2 size={14} />
           </Button>
@@ -383,11 +412,7 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
 
   return (
     <div className="space-y-6">
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-      >
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-textPrimary tracking-tight flex items-center gap-2 leading-tight">
             <Users className="text-brand shrink-0" size={28} />
@@ -405,7 +430,7 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
             <div className="flex items-center gap-2 w-full sm:w-auto max-w-full">
               <Label htmlFor="club-select" className="text-xs text-textMuted shrink-0 font-medium">{entityType}:</Label>
               <Select value={selectedClubId} onValueChange={handleClubChange}>
-                <SelectTrigger id="club-select" className="h-9 w-full sm:w-[200px] bg-card border-borderSoft focus:ring-brand/30">
+                <SelectTrigger id="club-select" aria-label={`Select ${entityType}`} className="h-9 w-full sm:w-[200px] bg-card border-borderSoft focus:ring-brand/30">
                   <SelectValue placeholder={`Select a ${entityType.toLowerCase()}`} />
                 </SelectTrigger>
                 <SelectContent className="bg-popover border-borderSoft max-h-[300px]">
@@ -420,20 +445,20 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
           )}
 
           {members.length > 0 && (user?.role === 'admin' || isClubUser) && (
-            <Button variant="destructive" onClick={() => setEmptyDialogOpen(true)} className="w-full sm:w-auto rounded-xl font-semibold gap-1.5 whitespace-nowrap">
+            <Button variant="destructive" onClick={() => setEmptyDialogOpen(true)} aria-label="Empty all members" className="w-full sm:w-auto rounded-xl font-semibold gap-1.5 whitespace-nowrap">
               <Trash2 size={16} />
               Empty All
             </Button>
           )}
 
           {isClubUser && (
-            <Button onClick={openAdd} className="w-full sm:w-auto rounded-xl bg-brand hover:bg-brand/90 text-white font-semibold whitespace-nowrap">
+            <Button onClick={openAdd} aria-label="Add Member" className="w-full sm:w-auto rounded-xl bg-brand hover:bg-brand/90 text-white font-semibold whitespace-nowrap">
               <Plus size={16} className="mr-1.5" />
               Add Member
             </Button>
           )}
         </div>
-      </motion.div>
+      </div>
 
       {isLoading ? (
         <div className="space-y-3">
@@ -454,7 +479,7 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
               {activeMembers.length === 0 ? (
                 <p className="text-sm text-textMuted py-4 text-center">No active {entityType.toLowerCase()} members listed yet.</p>
               ) : (
-                activeMembers.map((m) => <MemberRow key={m.id} member={m} editable={isClubUser} />)
+                activeMembers.map((m) => <MemberRow key={m.id} member={m} editable={editable} />)
               )}
             </CardContent>
           </Card>
@@ -470,7 +495,7 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
               {pastMembers.length === 0 ? (
                 <p className="text-sm text-textMuted py-4 text-center">No past/resigned members recorded.</p>
               ) : (
-                pastMembers.map((m) => <MemberRow key={m.id} member={m} editable={isClubUser} />)
+                pastMembers.map((m) => <MemberRow key={m.id} member={m} editable={editable} />)
               )}
             </CardContent>
           </Card>
@@ -482,15 +507,36 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
         <DialogContent className="sm:max-w-md rounded-2xl max-h-[90dvh] overflow-y-auto">
           <DialogHeader className="pb-1">
             <DialogTitle className="text-xl font-bold text-textPrimary">
-              {editingMember ? 'Edit Member Details' : `Add ${entityType} Member`}
+              {isEditingPastMember ? 'Edit Departure Reason' : editingMember ? 'Edit Member Details' : `Add ${entityType} Member`}
             </DialogTitle>
             <DialogDescription className="text-sm text-textMuted">
-              {editingMember
-                ? `Update information for ${editingMember.full_name}`
-                : `Enter the ${entityType.toLowerCase()} details to add a new member.`}
+              {isEditingPastMember
+                ? `Update departure reason for ${editingMember?.full_name}`
+                : editingMember
+                  ? `Update information for ${editingMember.full_name}`
+                  : `Enter the ${entityType.toLowerCase()} details to add a new member.`}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-4 py-2">
+            {isEditingPastMember ? (
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="edit_tenure_end_reason" className="text-sm font-medium">Departure Reason *</Label>
+                <Select
+                  value={formData.tenure_end_reason || 'Tenure Ended'}
+                  onValueChange={(val) => setFormData({ ...formData, tenure_end_reason: val })}
+                >
+                  <SelectTrigger id="edit_tenure_end_reason" className="w-full rounded-xl">
+                    <SelectValue placeholder="Select Reason" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Resigned">Resigned</SelectItem>
+                    <SelectItem value="Impeached">Impeached</SelectItem>
+                    <SelectItem value="Tenure Ended">Tenure Ended</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : (
+              <>
             <div className="flex flex-col gap-2">
               <Label htmlFor="full_name" className="text-sm font-medium">Full Name *</Label>
               <Input
@@ -589,11 +635,24 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
                 setDate={(d) => setFormData({ ...formData, tenure_start_date: d ? toLocalISOString(d) : '' })}
               />
             </div>
+              </>
+            )}
           </div>
           <DialogFooter className="pt-4 border-t border-borderSoft">
             <Button
               onClick={saveMember}
-              disabled={isSaving || !formData.full_name.trim() || !formData.roll_number.trim() || !formData.email.trim() || !formData.email.trim().endsWith('@dau.ac.in') || !isValidPhoneNumber(formData.phone) || !formData.tenure_start_date.trim() || !formData.designation.trim()}
+              disabled={
+                isSaving ||
+                (isEditingPastMember
+                  ? !formData.tenure_end_reason
+                  : !formData.full_name.trim() ||
+                    !formData.roll_number.trim() ||
+                    !formData.email.trim() ||
+                    !formData.email.trim().endsWith('@dau.ac.in') ||
+                    !isValidPhoneNumber(formData.phone) ||
+                    !formData.tenure_start_date.trim() ||
+                    !formData.designation.trim())
+              }
               className="rounded-xl w-full sm:w-auto"
             >
               {isSaving ? 'Saving...' : editingMember ? 'Save Changes' : 'Add Member'}
@@ -604,24 +663,28 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
 
       {/* Delete Confirmation Dialog */}
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-        <DialogContent className="sm:max-w-[400px] rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-error flex items-center gap-1.5">
-              <Trash2 size={20} />
-              Remove Member Permanently
+        <DialogContent className="sm:max-w-md rounded-2xl border-none shadow-2xl p-0 overflow-hidden">
+          <div className="bg-error/10 p-6 flex flex-col items-center justify-center text-center">
+            <div className="h-16 w-16 rounded-full bg-error/20 flex items-center justify-center mb-4">
+              <Trash2 className="text-error" size={32} />
+            </div>
+            <DialogTitle className="text-xl font-bold text-error">
+              Archive Member
             </DialogTitle>
-            <DialogDescription>
-              Are you sure you want to permanently delete <strong className="text-textPrimary">{memberToDelete?.full_name}</strong> from the database? This action cannot be undone.
+          </div>
+          <div className="p-6">
+            <DialogDescription className="text-center text-textSecondary text-base">
+              Are you sure you want to remove <strong className="text-textPrimary">{memberToDelete?.full_name}</strong> from the active database? They will be moved to the Archives.
             </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="mt-4">
-            <Button variant="outline" onClick={() => setDeleteDialogOpen(false)} disabled={isDeleting} className="rounded-xl">
-              Cancel
-            </Button>
-            <Button variant="destructive" onClick={confirmDelete} disabled={isDeleting} className="rounded-xl bg-error hover:bg-error/90 text-white font-semibold">
-              {isDeleting ? 'Deleting...' : 'Yes, Delete Permanently'}
-            </Button>
-          </DialogFooter>
+            <div className="flex gap-3 mt-8 justify-end">
+              <Button variant="outline" onClick={() => setDeleteDialogOpen(false)} disabled={isDeleting} className="rounded-xl">
+                Cancel
+              </Button>
+              <Button variant="destructive" onClick={confirmDelete} disabled={isDeleting} className="rounded-xl bg-error hover:bg-error/90 text-white font-semibold">
+                {isDeleting ? 'Archiving...' : 'Yes, Remove & Archive'}
+              </Button>
+            </div>
+          </div>
         </DialogContent>
       </Dialog>
 
@@ -662,17 +725,7 @@ const ClubMembers: React.FC<ClubMembersProps> = ({ user }) => {
             </div>
           </div>
           <DialogFooter className="pt-4 border-t border-borderSoft flex sm:justify-between items-center w-full">
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setResignDialogOpen(false);
-                setMemberToDelete(memberToResign);
-                setDeleteDialogOpen(true);
-              }}
-              className="text-error hover:bg-error/10 hover:text-error"
-            >
-              Delete permanently
-            </Button>
+            <div className="flex-1"></div>
             <Button
               onClick={confirmResign}
               disabled={isResigning || !resignDate}

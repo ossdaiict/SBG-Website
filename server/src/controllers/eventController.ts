@@ -1,10 +1,11 @@
 import { randomUUID } from 'crypto';
 import { Request, Response } from 'express';
-import { db } from '../db';
+import { invalidatePublicBookings } from '../cache';
+import { db, withTransaction } from '../db';
 import { io } from '../server';
 import { checkPendingEventReports } from '../services/eventReportService';
-import { CO_CURRICULAR_LIMIT, countCoCurricularBookings, getSemesterRange } from '../services/semesterUtils';
-import { rejectExpiredPendingEvents } from '../services/eventStatus';
+import { countCoCurricularBookings, getSemesterRange } from '../services/semesterUtils';
+import { getPolicySettings } from '../services/policySettings';
 import {
   computeIssueFlag,
   insertVenueBookings,
@@ -52,6 +53,10 @@ export const createEvent = async (req: Request, res: Response) => {
     if (slotError) {
       return res.status(400).json({ error: slotError });
     }
+    const eventEnd = new Date(end_date || date);
+    if (venueRequest.timeSlots.some(slot => new Date(slot.endTime) > eventEnd)) {
+      return res.status(400).json({ error: 'Cannot request a venue slot after the event ends' });
+    }
   }
 
   const isAdmin = req.user?.role === 'admin';
@@ -95,12 +100,13 @@ export const createEvent = async (req: Request, res: Response) => {
     }
 
     if (!isAdmin && finalEventType === 'co_curricular') {
+      const policy = await getPolicySettings();
       const start = new Date(date);
       const { start: semStart, end: semEnd } = getSemesterRange(start);
       const count = await countCoCurricularBookings(clubId, semStart, semEnd);
-      if (count >= CO_CURRICULAR_LIMIT) {
+      if (count >= policy.coCurricularLimit) {
         return res.status(400).json({
-          error: `This club has already registered ${CO_CURRICULAR_LIMIT} co-curricular events this semester. The maximum allowed is ${CO_CURRICULAR_LIMIT}.`,
+          error: `This club has already registered ${policy.coCurricularLimit} co-curricular events this semester. The maximum allowed is ${policy.coCurricularLimit}.`,
         });
       }
     }
@@ -118,7 +124,7 @@ export const createEvent = async (req: Request, res: Response) => {
       const { rows } = await client.query(
         `INSERT INTO events (club_id, name, date, venue, end_date, event_type, status)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
-         RETURNING *`,
+         RETURNING id, club_id, name, date, venue, end_date, event_type, status, created_at, updated_at`,
         [clubId, name, date, venue || null, end_date || null, finalEventType, initialStatus]
       );
       event = rows[0];
@@ -129,6 +135,14 @@ export const createEvent = async (req: Request, res: Response) => {
         if (venues.length !== venueIds.length) {
           await client.query('ROLLBACK');
           return res.status(404).json({ error: 'One or more venues not found' });
+        }
+
+        const inactiveVenues = venues.filter(v => v.is_active === false);
+        if (inactiveVenues.length > 0) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            error: `The following venue(s) are currently disabled for booking: ${inactiveVenues.map(v => v.name).join(', ')}`,
+          });
         }
 
         for (const slot of venueRequest.timeSlots) {
@@ -147,7 +161,7 @@ export const createEvent = async (req: Request, res: Response) => {
           expectedAttendees: venueRequest.expectedAttendees || null,
           batchId,
           eventId: event.id,
-          issueFlag: computeIssueFlag(venueRequest.timeSlots, finalEventType as EventType),
+          issueFlag: await computeIssueFlag(venueRequest.timeSlots, finalEventType as EventType),
           permissionsLink: venueRequest.permissionsLink || null,
           bookingName: name.trim(),
           // Never auto-approved, whatever the venue category: an admin confirms it after the event is approved
@@ -192,9 +206,6 @@ export const createEvent = async (req: Request, res: Response) => {
 
 export const getEvents = async (req: Request, res: Response) => {
   try {
-    // Auto-reject any pending events that have already started
-    await rejectExpiredPendingEvents();
-
     const isAdmin = req.user?.role === 'admin';
     let clubId: string | undefined;
 
@@ -206,10 +217,9 @@ export const getEvents = async (req: Request, res: Response) => {
       clubId = club.id;
     }
 
-    let query = `SELECT e.*, c.name as club_name, COALESCE(e.end_date, e.date) as dynamic_end_date
+    let query = `SELECT e.id, e.name, e.date, e.venue, e.end_date, e.event_type, e.status, e.club_id, e.created_at, e.updated_at, c.name as club_name, COALESCE(e.end_date, e.date) as dynamic_end_date
        FROM events e
        LEFT JOIN clubs c ON e.club_id = c.id
-       LEFT JOIN bookings b ON e.id = b.event_id AND b.status != 'rejected'
        WHERE e.status != 'cancelled'`;
     const params: any[] = [];
 
@@ -219,10 +229,10 @@ export const getEvents = async (req: Request, res: Response) => {
     }
 
     if (req.query.futureOnly === 'true') {
-      query += ` GROUP BY e.id, c.name HAVING COALESCE(e.end_date, e.date) >= CURRENT_TIMESTAMP ORDER BY e.date DESC, e.created_at DESC`;
-    } else {
-      query += ` GROUP BY e.id, c.name ORDER BY e.date DESC, e.created_at DESC`;
+      query += ` AND COALESCE(e.end_date, e.date) >= CURRENT_TIMESTAMP`;
     }
+
+    query += ` ORDER BY e.date DESC, e.created_at DESC`;
 
     const { rows } = await db.query(query, params);
     return res.json(rows);
@@ -253,10 +263,13 @@ export const updateEvent = async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'Event not found' });
     }
     const existingEvent = checkRes.rows[0];
-    if (!isAdmin && existingEvent.club_id !== clubId) {
-      return res.status(403).json({ error: 'You do not have permission to edit this event' });
-    } else if (new Date(existingEvent.date) <= new Date()) {
-      return res.status(403).json({ error: 'Ongoing or past events cannot be edited' });
+    if (!isAdmin) {
+      if (existingEvent.club_id !== clubId) {
+        return res.status(403).json({ error: 'You do not have permission to edit this event' });
+      }
+      if (new Date(existingEvent.date) <= new Date()) {
+        return res.status(403).json({ error: 'Ongoing or past events cannot be edited' });
+      }
     }
 
     const updateFields: Record<string, any> = {};
@@ -301,13 +314,14 @@ export const updateEvent = async (req: Request, res: Response) => {
     values.push(id);
 
     const { rows } = await db.query(
-      `UPDATE events SET ${setString} WHERE id = $${values.length} RETURNING *`,
+      `UPDATE events SET ${setString} WHERE id = $${values.length} RETURNING id, club_id, name, date, venue, end_date, event_type, status, created_at, updated_at`,
       values
     );
 
     // If the event was downgraded to pending, its confirmed venues need approval again too.
     if (updateFields.status === 'pending' && existingEvent.status !== 'pending') {
       await db.query(`UPDATE bookings SET status = 'pending' WHERE event_id = $1 AND status = 'approved'`, [id]);
+      invalidatePublicBookings();
     }
 
     return res.json(rows[0]);
@@ -337,47 +351,45 @@ export const deleteEvent = async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'Event not found' });
     }
     const existingEvent = checkRes.rows[0];
-    if (!isAdmin && existingEvent.club_id !== clubId) {
-      return res.status(403).json({ error: 'You do not have permission to delete this event' });
-    } else if (new Date(existingEvent.end_date) < new Date()) {
-      return res.status(403).json({ error: 'Past events cannot be deleted' });
+    if (!isAdmin) {
+      if (existingEvent.club_id !== clubId) {
+        return res.status(403).json({ error: 'You do not have permission to delete this event' });
+      }
+      if (new Date(existingEvent.end_date) < new Date()) {
+        return res.status(403).json({ error: 'Past events cannot be deleted' });
+      }
     }
 
-    await db.query('BEGIN');
+    await withTransaction(async (client) => {
+      await client.query(`
+        INSERT INTO archived_events (id, club_id, name, date, end_date, venue, event_type, status, report_exempt, created_at, updated_at)
+        SELECT id, club_id, name, date, end_date, venue, event_type, status, report_exempt, created_at, updated_at
+        FROM events WHERE id = $1
+      `, [id]);
 
-    // 1. Archive event
-    await db.query(`
-      INSERT INTO archived_events (id, club_id, name, date, end_date, venue, event_type, status, report_exempt, created_at, updated_at)
-      SELECT id, club_id, name, date, end_date, venue, event_type, status, report_exempt, created_at, updated_at
-      FROM events WHERE id = $1
-    `, [id]);
+      await client.query(`
+        INSERT INTO archived_bookings (id, club_id, venue_id, start_time, end_time, status, user_id, event_name, event_type, expected_attendees, batch_id, event_id, created_at, updated_at)
+        SELECT b.id, b.club_id, b.venue_id, b.start_time, b.end_time, b.status, b.user_id, e.name as event_name, e.event_type, b.expected_attendees, b.batch_id, b.event_id, b.created_at, b.updated_at
+        FROM bookings b
+        JOIN events e ON b.event_id = e.id
+        WHERE b.event_id = $1
+      `, [id]);
 
-    // 2. Archive bookings
-    await db.query(`
-      INSERT INTO archived_bookings (id, club_id, venue_id, start_time, end_time, status, user_id, event_name, event_type, expected_attendees, batch_id, event_id, created_at, updated_at)
-      SELECT b.id, b.club_id, b.venue_id, b.start_time, b.end_time, b.status, b.user_id, e.name as event_name, e.event_type, b.expected_attendees, b.batch_id, b.event_id, b.created_at, b.updated_at
-      FROM bookings b
-      JOIN events e ON b.event_id = e.id
-      WHERE b.event_id = $1
-    `, [id]);
+      await client.query(`
+        INSERT INTO archived_event_reports (id, club_id, event_id, level, report_doc_link, participants_sheet_link, photos_drive_link, awards_doc_link, created_at, updated_at)
+        SELECT id, club_id, event_id, level, report_doc_link, participants_sheet_link, photos_drive_link, awards_doc_link, created_at, updated_at
+        FROM event_reports WHERE event_id = $1
+      `, [id]);
 
-    // 3. Archive event reports
-    await db.query(`
-      INSERT INTO archived_event_reports (id, club_id, event_id, level, level_description, report_doc_link, participants_sheet_link, photos_drive_link, awards_doc_link, created_at, updated_at)
-      SELECT id, club_id, event_id, level, level_description, report_doc_link, participants_sheet_link, photos_drive_link, awards_doc_link, created_at, updated_at
-      FROM event_reports WHERE event_id = $1
-    `, [id]);
+      await client.query('DELETE FROM event_reports WHERE event_id = $1', [id]);
+      await client.query('DELETE FROM bookings WHERE event_id = $1', [id]);
+      await client.query('DELETE FROM events WHERE id = $1', [id]);
+    });
 
-    // 4. Delete from active tables (cascading might handle some, but explicit is safer)
-    await db.query('DELETE FROM event_reports WHERE event_id = $1', [id]);
-    await db.query('DELETE FROM bookings WHERE event_id = $1', [id]);
-    await db.query('DELETE FROM events WHERE id = $1', [id]);
-
-    await db.query('COMMIT');
+    invalidatePublicBookings();
 
     return res.json({ success: true, message: 'Event and associated data deleted and archived successfully' });
   } catch (error: any) {
-    await db.query('ROLLBACK');
     console.error('Error deleting event:', error);
     return res.status(500).json({ error: 'Failed to delete event' });
   }
@@ -386,8 +398,8 @@ export const deleteEvent = async (req: Request, res: Response) => {
 export const getPublicEvents = async (_req: Request, res: Response) => {
   try {
     const { rows } = await db.query(`
-      SELECT e.*, 
-             json_build_object('name', c.name) AS clubs,
+      SELECT e.id, e.name, e.date, e.venue, e.end_date, e.event_type, e.status, 
+             jsonb_build_object('name', c.name) AS clubs,
              CASE
                WHEN vb.approved > 0 AND vb.pending > 0 THEN 'partial'
                WHEN vb.approved > 0 THEN 'approved'

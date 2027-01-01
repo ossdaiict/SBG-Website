@@ -8,3 +8,32 @@ export function isValidPhoneNumber(phone: string): boolean {
     const digitsOnly = phone.replace(/\D/g, '');
     return digitsOnly.length >= 10 && digitsOnly.length <= 15;
 }
+
+const SAFE_IMAGE_DATA_URI_REGEX = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i;
+
+/** Returns true if the string is a valid http:// or https:// URL. */
+export function isValidHttpUrl(url: string): boolean {
+    try {
+        const parsed = new URL(url.trim());
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
+/** Parses a raster base64 image data URI (PNG, JPEG, WebP, GIF); returns null for SVG or malformed URIs. */
+export function parseSafeImageDataUri(dataUri: string): { mimeType: string; base64: string } | null {
+    const matches = dataUri.trim().match(SAFE_IMAGE_DATA_URI_REGEX);
+    if (!matches) return null;
+    return {
+        mimeType: matches[1].toLowerCase(),
+        base64: matches[2],
+    };
+}
+
+/** Validates that a club logo_url is either an http(s) URL or a safe raster base64 image data URI. */
+export function isValidClubLogoUrl(value: string): boolean {
+    const trimmed = value.trim();
+    if (!trimmed) return false;
+    return parseSafeImageDataUri(trimmed) !== null || isValidHttpUrl(trimmed);
+}

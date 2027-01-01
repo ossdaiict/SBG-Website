@@ -47,18 +47,20 @@ const ExtraRoomDialog: React.FC<ExtraRoomDialogProps> = ({ booking, open, onOpen
             // Fetch all venues and busy venue IDs in parallel with proper encoding
             const [allVenues, busyVenueIds] = await Promise.all([
                 apiRequest<ApiVenue[]>('/api/venues'),
-                apiRequest<string[]>(`/api/busy-venues?startTime=${encodeURIComponent(startTime)}&endTime=${encodeURIComponent(endTime)}`)
+                apiRequest<string[]>(`/api/busy-venues?startTime=${encodeURIComponent(startTime)}&endTime=${encodeURIComponent(endTime)}`, { auth: true })
             ]);
 
             const existingVenueIds = 'bookings' in booking
                 ? booking.bookings.filter(b => b.status !== 'rejected').map(b => b.venueId)
                 : booking.status !== 'rejected' ? [booking.venueId] : [];
 
-            const processedVenues = allVenues.map(v => ({
-                ...v,
-                isBusy: busyVenueIds.includes(v.id),
-                isAlreadyIn: existingVenueIds.includes(v.id)
-            }));
+            const processedVenues = allVenues
+                .filter(v => v.is_active !== false)
+                .map(v => ({
+                    ...v,
+                    isBusy: busyVenueIds.includes(v.id),
+                    isAlreadyIn: existingVenueIds.includes(v.id)
+                }));
 
             // We hide venues already in the booking, but show busy ones as disabled
             setVenues(processedVenues.filter(v => !v.isAlreadyIn));

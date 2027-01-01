@@ -1,5 +1,16 @@
 {
+  "name": "SBG-Website",
+  "version": "2.4.0",
+  "private": true,
+  "scripts": {
+    "prepare": "husky",
+    "lighthouse": "unlighthouse --config-file unlighthouse.config.ts",
+    "lighthouse:clean": "node -e \"require('fs').rmSync('.unlighthouse', { recursive: true, force: true })\""
+  },
   "devDependencies": {
+    "@commitlint/cli": "^19.8.1",
+    "@commitlint/config-conventional": "^19.8.1",
+    "husky": "^9.1.7",
     "ts-morph": "^28.0.0"
   }
 }

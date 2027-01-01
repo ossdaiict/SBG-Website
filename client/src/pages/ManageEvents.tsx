@@ -155,20 +155,15 @@ const ManageEvents: React.FC<ManageEventsProps> = ({ currentUser }) => {
   };
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.4 }}
-      className="space-y-8 px-4"
-    >
+    <div className="space-y-8 px-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="min-w-0">
-          <motion.h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-textPrimary tracking-tighter">Manage Events</motion.h1>
+          <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-textPrimary tracking-tighter">Manage Events</h1>
           <p className="text-textSecondary mt-2 sm:mt-3 text-sm sm:text-base font-medium leading-relaxed max-w-xl">
             View, edit, or delete your registered events.
           </p>
         </div>
-        <Button onClick={() => setIsAddEventOpen(true)} className="rounded-xl bg-brand text-white hover:bg-brand/90 gap-2 shrink-0">
+        <Button onClick={() => setIsAddEventOpen(true)} aria-label="Register Event" className="rounded-xl bg-brand text-white hover:bg-brand/90 gap-2 shrink-0">
           <Plus size={18} /> Register Event
         </Button>
       </div>
@@ -198,15 +193,20 @@ const ManageEvents: React.FC<ManageEventsProps> = ({ currentUser }) => {
           <p className="text-textMuted text-lg font-semibold">No registered events found.</p>
         </Card>
       ) : (
-        <div className="grid gap-6">
-          <div className="flex bg-card p-1 rounded-xl border border-borderSoft w-fit">
-            {['upcoming', 'ongoing', 'past'].map(tab => (
+        <div className="space-y-6">
+          <div className="flex bg-hoverSoft/80 p-1 gap-1 rounded-xl border border-borderSoft w-fit items-center" role="tablist" aria-label="Event status tabs">
+            {(['upcoming', 'ongoing', 'past'] as const).map(tab => (
               <button
                 key={tab}
-                onClick={() => setActiveTab(tab as any)}
+                role="tab"
+                aria-selected={activeTab === tab}
+                aria-label={`Show ${tab} events`}
+                onClick={() => setActiveTab(tab)}
                 className={cn(
-                  "px-6 py-2.5 rounded-lg text-sm font-semibold capitalize transition-all",
-                  activeTab === tab ? "bg-brand text-white shadow-sm" : "text-textMuted hover:text-textPrimary hover:bg-hoverSoft cursor-pointer"
+                  "px-4 sm:px-5 py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-transparent transition-all flex items-center justify-center cursor-pointer capitalize",
+                  activeTab === tab
+                    ? "bg-card text-textPrimary border-borderSoft/60 shadow-sm font-semibold"
+                    : "text-textMuted hover:text-textPrimary hover:bg-background/40"
                 )}
               >
                 {tab}
@@ -220,29 +220,24 @@ const ManageEvents: React.FC<ManageEventsProps> = ({ currentUser }) => {
             </Card>
           ) : (
             <div className="grid gap-4">
-              {displayedEvents.map((event, index) => {
+              {displayedEvents.map((event) => {
                 const startDate = new Date(event.date);
             const endDate = event.dynamic_end_date ? new Date(event.dynamic_end_date) : startDate;
             const hasStarted = startDate <= new Date();
             const isPast = endDate < new Date();
             
             return (
-              <motion.div
-                key={event.id}
-                initial={{ opacity: 0, y: 16 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: index * 0.05 }}
-              >
+              <div key={event.id}>
                 <Card className="border border-borderSoft rounded-lg hover:border-brand/50 transition-colors shadow-sm bg-card">
                   <CardContent className="p-4 sm:p-6 flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
                     <div>
                       <div className="flex items-center gap-2 mb-1">
-                        <h3 className="text-lg font-bold text-textPrimary">{event.name}</h3>
+                        <h2 className="text-lg font-bold text-textPrimary">{event.name}</h2>
                         {event.status === 'pending' && (
-                          <Badge variant="outline" className="bg-warning/10 text-warning border-warning/30 text-xs px-2 py-0">Pending Approval</Badge>
+                          <Badge variant="outline" className="bg-warning/10 text-warning font-semibold border-warning/30 text-xs px-2 py-0">Pending Approval</Badge>
                         )}
                         {event.status === 'rejected' && (
-                          <Badge variant="outline" className="bg-error/10 text-error border-error/30 text-xs px-2 py-0">Rejected</Badge>
+                          <Badge variant="outline" className="bg-error/10 text-error font-semibold border-error/30 text-xs px-2 py-0">Rejected</Badge>
                         )}
                       </div>
                       <div className="flex flex-wrap gap-4 text-sm text-textMuted">
@@ -261,17 +256,24 @@ const ManageEvents: React.FC<ManageEventsProps> = ({ currentUser }) => {
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      {!hasStarted && (
-                        <Button variant="outline" size="sm" onClick={() => handleEditClick(event)} className="gap-2">
+                      {(!hasStarted || currentUser?.role === 'admin') && (
+                        <Button 
+                          variant="outline" 
+                          size="sm" 
+                          onClick={() => handleEditClick(event)} 
+                          aria-label={`Edit event ${event.name}`}
+                          className="gap-2"
+                        >
                           <Edit size={14} /> Edit
                         </Button>
                       )}
-                      {(!isPast) && (
+                      {(!isPast || currentUser?.role === 'admin') && (
                         <Button 
                           variant="outline" 
                           size="sm" 
                           onClick={() => handleDeleteClick(event.id)} 
                           disabled={deletingEventId === event.id}
+                          aria-label={`Delete event ${event.name}`}
                           className="gap-2 text-error border-error/30 hover:bg-error/10 hover:border-error disabled:opacity-50"
                         >
                           {deletingEventId === event.id ? (
@@ -288,7 +290,7 @@ const ManageEvents: React.FC<ManageEventsProps> = ({ currentUser }) => {
                     </div>
                   </CardContent>
                 </Card>
-              </motion.div>
+              </div>
             );
           })}
         </div>
@@ -305,30 +307,32 @@ const ManageEvents: React.FC<ManageEventsProps> = ({ currentUser }) => {
           </DialogHeader>
           <div className="grid gap-4 py-4">
             <div className="grid gap-2">
-              <Label>Event Name</Label>
-              <Input
-                value={editForm.name}
-                onChange={e => setEditForm({ ...editForm, name: e.target.value })}
-                className="rounded-xl"
-              />
+                <Label htmlFor="event-name" className="text-sm font-medium">Event Name</Label>
+                <Input
+                  id="event-name"
+                  value={editForm.name}
+                  onChange={e => setEditForm({ ...editForm, name: e.target.value })}
+                  className="rounded-xl"
+                />
             </div>
             <div className="grid gap-2">
-              <Label>Event Type *</Label>
-              <Select value={editForm.event_type} onValueChange={val => setEditForm({ ...editForm, event_type: val })}>
-                <SelectTrigger className="rounded-xl">
-                  <SelectValue placeholder="Select event type" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="open_all">Open for All</SelectItem>
-                  <SelectItem value="co_curricular">Co-Curricular Activity</SelectItem>
-                  <SelectItem value="closed_club">Closed Club Event</SelectItem>
-                </SelectContent>
-              </Select>
+                <Label htmlFor="event-type" className="text-sm font-medium">Event Type *</Label>
+                <Select value={editForm.event_type} onValueChange={val => setEditForm({ ...editForm, event_type: val })}>
+                  <SelectTrigger id="event-type" className="rounded-xl">
+                    <SelectValue placeholder="Select event type" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="open_all">Open for All</SelectItem>
+                    <SelectItem value="co_curricular">Co-Curricular Activity</SelectItem>
+                    <SelectItem value="closed_club">Closed Club Event</SelectItem>
+                  </SelectContent>
+                </Select>
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
-                <Label>Start Date</Label>
+                <Label htmlFor="start-date" className="text-sm font-medium">Start Date</Label>
                 <DatePicker
+                  id="start-date"
                   date={editForm.date ? parseISO(editForm.date) : undefined}
                   setDate={d => {
                     const newStartDate = d ? format(d, 'yyyy-MM-dd') : '';
@@ -338,13 +342,14 @@ const ManageEvents: React.FC<ManageEventsProps> = ({ currentUser }) => {
                     }
                     setEditForm({ ...editForm, date: newStartDate, endDate: newEndDate });
                   }}
-                  minDate={new Date(todayStr)}
+                  minDate={currentUser?.role === 'admin' ? undefined : new Date(todayStr)}
                   className="h-10 rounded-xl"
                 />
               </div>
               <div className="grid gap-2">
-                <Label>Start Time</Label>
+                <Label htmlFor="start-time" className="text-sm font-medium">Start Time</Label>
                 <TimePicker
+                  id="start-time"
                   value={editForm.startTime}
                   onChange={v => setEditForm({ ...editForm, startTime: v })}
                   className="h-10 rounded-xl"
@@ -354,17 +359,19 @@ const ManageEvents: React.FC<ManageEventsProps> = ({ currentUser }) => {
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="grid gap-2">
-                <Label>End Date</Label>
+                <Label htmlFor="end-date" className="text-sm font-medium">End Date</Label>
                 <DatePicker
+                  id="end-date"
                   date={editForm.endDate ? parseISO(editForm.endDate) : undefined}
                   setDate={d => setEditForm({ ...editForm, endDate: d ? format(d, 'yyyy-MM-dd') : '' })}
-                  minDate={editForm.date ? parseISO(editForm.date) : new Date(todayStr)}
+                  minDate={editForm.date ? parseISO(editForm.date) : (currentUser?.role === 'admin' ? undefined : new Date(todayStr))}
                   className="h-10 rounded-xl"
                 />
               </div>
               <div className="grid gap-2">
-                <Label>End Time</Label>
+                <Label htmlFor="end-time" className="text-sm font-medium">End Time</Label>
                 <TimePicker
+                  id="end-time"
                   value={editForm.endTime}
                   onChange={v => setEditForm({ ...editForm, endTime: v })}
                   className="h-10 rounded-xl"
@@ -373,7 +380,7 @@ const ManageEvents: React.FC<ManageEventsProps> = ({ currentUser }) => {
               </div>
             </div>
             <div className="grid gap-2">
-              <Label className="text-textSecondary">Venues * (Select one or more)</Label>
+              <Label className="text-textSecondary font-medium">Venues * (Select one or more)</Label>
               <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto p-2 border border-borderSoft rounded-xl bg-white/90 dark:bg-white/5 backdrop-blur-sm">
                 {[{ id: 'online', name: 'Online' }, ...venues].map(v => {
                   const isSelected = editForm.venue.includes(v.name);
@@ -455,7 +462,7 @@ const ManageEvents: React.FC<ManageEventsProps> = ({ currentUser }) => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </motion.div>
+    </div>
   );
 };
 

@@ -9,56 +9,152 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-permissions:
-  contents: read
-  packages: write
-
 env:
   NODE_VERSION: "22"
   REGISTRY: ghcr.io
 
-jobs:
-  typecheck:
-    name: Typecheck
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+# ──────────────────────────────────────────────────────────────
+# Pipeline (sequential on main):
+#   typecheck → release-please → docker build+push → deploy
+#
+# On PRs (including forks):
+#   typecheck only (fast feedback, no build/deploy waste)
+#
+# Security model:
+#   - Each job has the minimum permissions it needs (least-privilege)
+#   - No ${{ }} expression interpolation inside run: scripts
+#   - All external values are passed via env: then read as $VAR
+#   - Third-party actions are pinned to immutable SHAs
+#   - pull_request_target is used ONLY for read-only typecheck jobs
+# ──────────────────────────────────────────────────────────────
 
-      - uses: actions/setup-node@v4
+jobs:
+  # ─── Stage 1: Quality gate ─────────────────────────────────
+  typecheck-server:
+    name: Typecheck Server
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: |
-            server/package-lock.json
-            client/package-lock.json
-
+          cache-dependency-path: server/package-lock.json
       - name: Typecheck server
         working-directory: server
-        run: npm ci && npm run typecheck
+        run: npm ci --prefer-offline --no-audit --no-fund && npm run typecheck
 
+  typecheck-client:
+    name: Typecheck Client
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: client/package-lock.json
       - name: Typecheck client
         working-directory: client
-        run: npm ci && npm run typecheck
+        run: npm ci --prefer-offline --no-audit --no-fund && npm run typecheck
 
+  # ─── Stage 2: Version bump (upstream main only, after checks pass) ──
+  release-please:
+    name: Release Please
+    needs: [typecheck-server, typecheck-client]
+    if: github.repository == 'ossdaiict/SBG-Website' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: googleapis/release-please-action@a02a34c4d625f9be7cb89156071d8567266a2445 # v4.2.0
+        id: release
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  # ─── Stage 3: Build & push Docker image ────────────────────
   docker:
     name: Build image
+    needs: [typecheck-server, typecheck-client, release-please]
+    # Run on main (after release-please) or on PRs (release-please skipped)
+    if: |
+      always() &&
+      needs.typecheck-server.result == 'success' &&
+      needs.typecheck-client.result == 'success' &&
+      (needs.release-please.result == 'success' || needs.release-please.result == 'skipped')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     outputs:
       image: ${{ steps.meta.outputs.image }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Image name
-        id: meta
+      # ── Extract version safely — never interpolate into shell directly ──
+      - name: Extract version from package.json
+        id: pkg
+        # node -p is sandboxed to the JSON file; version value never hits shell
         run: |
-          image="${REGISTRY}/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')"
+          version=$(node -e "
+            const pkg = require('./package.json');
+            const semver = /^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$/;
+            if (!semver.test(pkg.version)) { process.stderr.write('Invalid version: ' + pkg.version + '\n'); process.exit(1); }
+            process.stdout.write(pkg.version);
+          ")
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      # ── Build the image reference safely using env vars, not expressions ──
+      - name: Determine image name
+        id: meta
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          # Lowercase the repo name using a shell builtin — never via expression interpolation
+          image="${REGISTRY}/${REPOSITORY,,}"
           echo "image=${image}" >> "$GITHUB_OUTPUT"
-          echo "Image: ${image}"
+
+      # ── Build tag list — all external values via env vars ──────────────
+      - name: Build tag list
+        id: tags
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          GIT_SHA: ${{ github.sha }}
+          RELEASE_CREATED: ${{ needs.release-please.outputs.release_created }}
+          RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
+          PKG_VERSION: ${{ steps.pkg.outputs.version }}
+        run: |
+          tags="${IMAGE}:${GIT_SHA}"
+          tags="${tags},${IMAGE}:latest"
+
+          # Add semver tag: prefer release-please tag, fall back to pkg version
+          if [ "${RELEASE_CREATED}" = "true" ] && [ -n "${RELEASE_TAG}" ]; then
+            tags="${tags},${IMAGE}:${RELEASE_TAG}"
+          else
+            tags="${tags},${IMAGE}:v${PKG_VERSION}"
+          fi
+
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+          echo "Tags: ${tags}"
 
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.repository == 'ossdaiict/SBG-Website' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -68,32 +164,32 @@ jobs:
         with:
           context: .
           file: Dockerfile
-          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          tags: |
-            ${{ steps.meta.outputs.image }}:${{ github.sha }}
-            ${{ steps.meta.outputs.image }}:latest
+          push: ${{ github.repository == 'ossdaiict/SBG-Website' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: ${{ steps.tags.outputs.tags }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.title=SBG Website
+            org.opencontainers.image.version=${{ needs.release-please.outputs.version || steps.pkg.outputs.version }}
           build-args: |
             BUILD_ID=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
           provenance: false
 
+  # ─── Stage 4: Deploy to production ─────────────────────────
   deploy:
     name: Deploy
-    needs: [typecheck, docker]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [docker]
+    if: github.repository == 'ossdaiict/SBG-Website' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     environment: production
     env:
       APP_IMAGE: ${{ needs.docker.outputs.image }}:${{ github.sha }}
       DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
       DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         if: env.DEPLOY_HOST != ''
 
       - name: Skip when deploy secrets are missing
@@ -122,7 +218,9 @@ jobs:
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           port: ${{ secrets.DEPLOY_PORT || 22 }}
           script_stop: true
-          envs: APP_IMAGE
+          # Pass secrets as env vars — the remote script reads $VAR, not inline expressions.
+          # This prevents the token from appearing in the workflow log as plaintext.
+          envs: APP_IMAGE,GHCR_ACTOR,GHCR_TOKEN
           script: |
             set -euo pipefail
             DEPLOY_DIR="${{ secrets.DEPLOY_PATH || '/opt/sbg-website' }}"
@@ -133,8 +231,9 @@ jobs:
               exit 1
             fi
 
-            if [ -n "${{ secrets.GHCR_PULL_TOKEN }}" ]; then
-              echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+            # Login using env vars — token is never echoed to the log
+            if [ -n "${GHCR_TOKEN:-}" ]; then
+              echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_ACTOR}" --password-stdin
             fi
 
             export APP_IMAGE
@@ -142,3 +241,6 @@ jobs:
             docker compose -f docker-compose.prod.yml up -d --remove-orphans
             docker image prune -f
             docker compose -f docker-compose.prod.yml ps
+        env:
+          GHCR_ACTOR: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}

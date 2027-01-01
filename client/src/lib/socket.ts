@@ -61,6 +61,7 @@ class SocketService {
 
         this.connectionPromise = new Promise((resolve, reject) => {
             this.socket = io(getSocketUrl(), {
+                transports: ['websocket', 'polling'],
                 reconnectionAttempts: this.maxReconnectAttempts,
                 timeout: 10000,
                 withCredentials: true, // Crucial for HttpOnly cookies!
@@ -141,5 +142,20 @@ export const getSocket = () => {
 export const reconnectSocket = () => {
     socketService.reconnect();
 };
+
+// Re-establish socket when the browser restores the page from the
+// Back-Forward Cache (BFCache). In that case the old WebSocket is already
+// closed by the browser, so we must disconnect cleanly and reconnect.
+if (typeof window !== 'undefined') {
+    window.addEventListener('pageshow', (event) => {
+        if (event.persisted) {
+            console.log('[Socket.io] Page restored from BFCache — reconnecting…');
+            socketService.disconnect();
+            void socketService.connect().catch((error) => {
+                console.warn('[Socket.io] BFCache reconnect failed:', error);
+            });
+        }
+    });
+}
 
 export { SOCKET_EVENTS };

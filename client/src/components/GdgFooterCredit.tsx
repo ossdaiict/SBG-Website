@@ -1,4 +1,4 @@
-import { cn } from '@/lib/utils';
+import { cn } from "@/lib/utils";
 
 interface GdgFooterCreditProps {
   className?: string;
@@ -13,28 +13,26 @@ export function GdgFooterCredit({ className, compact }: GdgFooterCreditProps) {
   return (
     <p
       className={cn(
-        'mx-auto flex max-w-md flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-center font-medium text-textMuted',
-        compact ? 'text-[11px] leading-snug' : 'text-xs',
-        className
+        "mx-auto flex max-w-md flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-center font-medium text-textMuted",
+        compact ? "text-[11px] leading-snug" : "text-xs",
+        className,
       )}
     >
       <span>
-        Made with{' '}
+        Made with{" "}
         <span className="text-rose-500 dark:text-rose-400" aria-hidden>
           ♥
-        </span>{' '}
+        </span>{" "}
         by
       </span>
-      <span className="inline-flex items-center gap-2">
+      <span className="inline-flex items-center gap-1.5">
         <img
           src="/gdg-logo.webp"
-          alt=""
-          width="120"
-          height="24"
-          aria-hidden
+          alt="GDG On Campus DAU Logo"
+          aria-hidden="true"
           className={cn(
-            'h-auto w-auto shrink-0 object-contain object-center',
-            compact ? 'max-h-4 max-w-[100px] sm:max-h-5 sm:max-w-[120px]' : 'max-h-5 max-w-[120px] sm:max-h-6 sm:max-w-[140px]'
+            "shrink-0 object-contain object-center w-auto",
+            compact ? "h-3.5 sm:h-4" : "h-4 sm:h-5",
           )}
           loading="lazy"
           decoding="async"

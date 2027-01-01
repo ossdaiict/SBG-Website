@@ -1,13 +1,22 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
+// Global safety net: prevent ETIMEDOUT / ECONNREFUSED promise rejections from crashing on startup.
+// On uncaughtException, exit so Docker's restart policy recovers from any corrupted process state.
+process.on('unhandledRejection', (reason) => {
+  console.error('[UnhandledRejection] Caught unhandled promise rejection (process will NOT exit):', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[UncaughtException] Fatal uncaught exception; exiting for clean restart:', err);
+  process.exit(1);
+});
+
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import { createServer } from 'http';
-import jwt from 'jsonwebtoken'; // Added standard JWT verification
 import morgan from 'morgan';
 import path from 'path';
 import { Socket, Server as SocketIOServer } from 'socket.io';
@@ -19,14 +28,16 @@ import clubMembersRoutes from './routes/clubMembers';
 import notificationRoutes from './routes/notifications';
 
 // 1. Swap Supabase for your new Neon DB Pool
-import { db } from './db';
+import { db, dbProvider } from './db';
+import { getAuthProfile } from './services/profile';
+import { verifyUserToken } from './utils/jwt';
 
 const app = express();
 const httpServer = createServer(app);
 
 // Build version emitted to clients
 const getBuildVersion = (): string => {
-  return process.env.BUILD_ID || String(Date.now());
+  return process.env.BUILD_ID || process.env.npm_package_version || 'dev';
 };
 const BUILD_VERSION = getBuildVersion();
 
@@ -47,16 +58,20 @@ app.use(helmet({
     },
   }
 }));
+
 app.use(compression());
 app.use(morgan('tiny'));
 
-const envOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173').split(',').map(s => s.trim());
-const allowedOrigins = [
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
+const envOrigins = (process.env.CORS_ORIGIN || '').split(',').map(s => s.trim()).filter(Boolean);
+const productionOrigins = [
   'https://sbg-website-ashen.vercel.app',
-  ...envOrigins
+  ...envOrigins,
 ];
+const allowedOrigins = [...new Set(
+  process.env.NODE_ENV === 'production'
+    ? productionOrigins
+    : ['http://localhost:5173', 'http://127.0.0.1:5173', ...productionOrigins]
+)];
 
 app.use(cors({
   origin: allowedOrigins,
@@ -76,7 +91,7 @@ const extractTokenFromSocket = (socket: Socket): string | null => {
   const cookieStr = socket.handshake.headers.cookie;
   if (cookieStr) {
     const match = cookieStr.match(/jwt_token=([^;]+)/);
-    if (match) return match[1];
+    if (match) return decodeURIComponent(match[1]);
   }
 
   const authToken = socket.handshake.auth?.token;
@@ -110,12 +125,7 @@ io.use(async (socket, next) => {
   }
 
   try {
-    // 2. Standard JWT Verification (Replaces supabase.auth.getUser)
-    // Make sure you add JWT_SECRET to your backend .env file!
-    const secret = process.env.JWT_SECRET;
-    if (!secret) throw new Error("Missing JWT_SECRET");
-    
-    const decoded = jwt.verify(token, secret) as { sub: string };
+    const decoded = verifyUserToken(token);
     const userId = decoded.sub; // 'sub' is the standard JWT field for User ID
 
     if (!userId) {
@@ -123,18 +133,12 @@ io.use(async (socket, next) => {
       return next();
     }
 
-    // 3. Raw SQL Query for Profile (Replaces supabase.from('profiles'))
-    const profileResult = await db.query(
-      'SELECT role, email FROM profiles WHERE id = $1',
-      [userId]
-    );
-
-    if (profileResult.rows.length === 0) {
+    const profile = await getAuthProfile(userId);
+    
+    if (!profile) {
       socket.data.user = null;
       return next();
     }
-
-    const profile = profileResult.rows[0];
 
     if (profile.role !== 'club' && profile.role !== 'admin') {
       socket.data.user = null;
@@ -203,7 +207,6 @@ io.on('connection', (socket) => {
   });
 });
 
-
 function isBodyParserError(err: unknown): err is { type: string; message?: string } {
   return typeof err === 'object' && err !== null && 'type' in err;
 }
@@ -252,8 +255,36 @@ app.use((req, _res, next) => {
   next();
 });
 
-app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', build: BUILD_VERSION });
+let consecutiveDbFailures = 0;
+const MAX_CONSECUTIVE_DB_FAILURES = 5; // After 5 consecutive failed checks (2.5 mins), auto-restart process
+
+app.get('/api/health', async (req, res) => {
+  // On Neon, skip pinging the DB on Docker's 30s healthcheck unless ?db=true is passed
+  // so Neon can auto-suspend after 5 minutes of inactivity and preserve CU-hours.
+  if (dbProvider === 'neon' && req.query.db !== 'true') {
+    return res.json({ status: 'ok', provider: dbProvider, build: BUILD_VERSION });
+  }
+
+  try {
+    // 8-second hard timeout so healthcheck never hangs past Docker's 10s timeout
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Healthcheck DB query timed out')), 8000)
+    );
+    await Promise.race([db.query('SELECT 1'), timeoutPromise]);
+    consecutiveDbFailures = 0;
+    res.json({ status: 'ok', provider: dbProvider, build: BUILD_VERSION });
+  } catch (err) {
+    consecutiveDbFailures++;
+    console.error(`DB Health check failed (${consecutiveDbFailures}/${MAX_CONSECUTIVE_DB_FAILURES}):`, err);
+
+    // Auto-Recovery: Exit process so Docker's `restart: unless-stopped` recycles the container & stale pool
+    if (consecutiveDbFailures >= MAX_CONSECUTIVE_DB_FAILURES) {
+      console.error('Too many consecutive DB failures. Triggering automatic restart for self-healing...');
+      setTimeout(() => process.exit(1), 500);
+    }
+
+    res.status(503).json({ status: 'unhealthy', build: BUILD_VERSION });
+  }
 });
 
 import archivesRoutes from './routes/archives';
@@ -286,13 +317,17 @@ app.use('/assets', express.static(path.join(clientBuildPath, 'assets'), {
   immutable: true,
 }));
 
-// Cache other static files (icons, images, manifests) for 1 day
+// Cache other static files with optimized headers
 app.use(express.static(clientBuildPath, {
-  maxAge: '1d',
   setHeaders: (res, filePath) => {
-    // Service worker must never be cached
-    if (filePath.endsWith('sw.js') || filePath.includes('workbox-') || filePath.endsWith('registerSW.js')) {
-      res.setHeader('Cache-Control', 'no-cache');
+    // Service worker and HTML must never be cached
+    if (filePath.endsWith('sw.js') || filePath.includes('workbox-') || filePath.endsWith('registerSW.js') || filePath.endsWith('.html')) {
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    } else if (/\.(webp|png|jpg|jpeg|svg|ico|woff2?|ttf|eot)$/i.test(filePath)) {
+      // Images and web fonts are long-lived static assets
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
     }
   },
 }));

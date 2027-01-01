@@ -26,7 +26,6 @@ export default function EventReports() {
   const [editingReportId, setEditingReportId] = useState<string | null>(null);
   const [form, setForm] = useState({
     level: 'institutional',
-    level_description: '',
     report_doc_link: '',
     participants_sheet_link: '',
     photos_drive_link: '',
@@ -53,9 +52,20 @@ export default function EventReports() {
     fetchData();
   }, []);
 
+  const activeEventType = selectedEventId
+    ? pending.find((p) => p.id === selectedEventId)?.event_type
+    : editingReportId
+      ? submitted.find((s) => s.id === editingReportId)?.event_type
+      : undefined;
+  const isParticipantsRequired = activeEventType === 'co_curricular';
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedEventId && !editingReportId) return;
+    if (isParticipantsRequired && !form.participants_sheet_link.trim()) {
+      toastError('Participants sheet link is required for Co-Curricular events');
+      return;
+    }
 
     try {
       if (editingReportId) {
@@ -89,7 +99,6 @@ export default function EventReports() {
     setEditingReportId(report.id);
     setForm({
       level: report.level || 'institutional',
-      level_description: report.level_description || '',
       report_doc_link: report.report_doc_link || '',
       participants_sheet_link: report.participants_sheet_link || '',
       photos_drive_link: report.photos_drive_link || '',
@@ -102,7 +111,6 @@ export default function EventReports() {
     setEditingReportId(null);
     setForm({
       level: 'institutional',
-      level_description: '',
       report_doc_link: '',
       participants_sheet_link: '',
       photos_drive_link: '',
@@ -127,19 +135,18 @@ export default function EventReports() {
     );
   };
 
-
   return (
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.4 }}
-      className="space-y-8 px-4"
+      className="space-y-6 px-4"
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="min-w-0">
           <motion.h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-textPrimary tracking-tighter">Event Reports</motion.h1>
           <p className="text-textSecondary mt-2 sm:mt-3 text-sm sm:text-base font-medium leading-relaxed max-w-xl">
-            Submit reports for your past events. If reports are overdue (7 days or end of month), you will not be able to make new bookings.
+            Submit reports for your past events. If reports are overdue ({settings.policy_report_deadline_days || '7'} days or end of month), you will not be able to make new bookings.
           </p>
         </div>
         {(settings.event_report_format_link || settings.awards_format_link) && (
@@ -173,12 +180,14 @@ export default function EventReports() {
         )}
       </div>
 
-        <div className="flex bg-card p-1 rounded-xl border border-borderSoft w-fit">
+        <div className="flex bg-hoverSoft/80 p-1 gap-1 rounded-xl border border-borderSoft w-fit items-center">
           <button
             onClick={() => setTab('pending')}
             className={cn(
-              "px-6 py-2.5 rounded-lg text-sm font-semibold transition-all",
-              tab === 'pending' ? "bg-brand text-white shadow-sm" : "text-textMuted hover:text-textPrimary hover:bg-hoverSoft cursor-pointer"
+              "px-4 sm:px-5 py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-transparent transition-all flex items-center justify-center cursor-pointer",
+              tab === 'pending'
+                ? "bg-card text-textPrimary border-borderSoft/60 shadow-sm font-semibold"
+                : "text-textMuted hover:text-textPrimary hover:bg-background/40"
             )}
           >
             Pending Reports ({pending.length})
@@ -186,8 +195,10 @@ export default function EventReports() {
           <button
             onClick={() => setTab('submitted')}
             className={cn(
-              "px-6 py-2.5 rounded-lg text-sm font-semibold transition-all",
-              tab === 'submitted' ? "bg-brand text-white shadow-sm" : "text-textMuted hover:text-textPrimary hover:bg-hoverSoft cursor-pointer"
+              "px-4 sm:px-5 py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-transparent transition-all flex items-center justify-center cursor-pointer",
+              tab === 'submitted'
+                ? "bg-card text-textPrimary border-borderSoft/60 shadow-sm font-semibold"
+                : "text-textMuted hover:text-textPrimary hover:bg-background/40"
             )}
           >
             Submitted Reports
@@ -281,18 +292,7 @@ export default function EventReports() {
                 </Select>
               </div>
               
-              {form.level === 'other' && (
-                <div className="grid gap-2">
-                  <Label className="text-textSecondary font-semibold">Level Description *</Label>
-                  <Input 
-                    required 
-                    value={form.level_description} 
-                    onChange={e => setForm({...form, level_description: e.target.value})} 
-                    placeholder="Describe the level..."
-                    className="bg-bgMain h-10 rounded-xl border-borderSoft"
-                  />
-                </div>
-              )}
+
               
               <div className="grid gap-2">
                 <Label className="text-textSecondary font-semibold">Google Docs Link to Report *</Label>
@@ -307,9 +307,13 @@ export default function EventReports() {
               </div>
               
               <div className="grid gap-2">
-                <Label className="text-textSecondary font-semibold">Participants Sheet Link <span className="text-textMuted font-normal text-xs">(Optional)</span></Label>
+                <Label className="text-textSecondary font-semibold">
+                  Participants Sheet Link{' '}
+                  {isParticipantsRequired ? '*' : <span className="text-textMuted font-normal text-xs">(Optional)</span>}
+                </Label>
                 <Input 
                   type="url" 
+                  required={isParticipantsRequired}
                   value={form.participants_sheet_link} 
                   onChange={e => setForm({...form, participants_sheet_link: e.target.value})} 
                   placeholder="https://docs.google.com/spreadsheets/..."
@@ -349,8 +353,8 @@ export default function EventReports() {
           </DialogContent>
         </Dialog>
 
-          </>
-        )}
-      </motion.div>
+      </>
+    )}
+  </motion.div>
   );
 }

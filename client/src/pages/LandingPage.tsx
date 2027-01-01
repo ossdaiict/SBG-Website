@@ -1,9 +1,11 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import {
     Calendar as CalendarIcon,
+    CalendarPlus,
     ChevronLeft,
     ChevronRight,
     Clock,
+    Download,
     MapPin,
     MapPinOff,
     Sparkles,
@@ -11,7 +13,7 @@ import {
     X
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { GdgFooterCredit } from '../components/GdgFooterCredit';
 import { Button } from '../components/ui/button';
 import { apiRequest, type ApiVenue } from '../lib/api';
@@ -53,7 +55,7 @@ const EVENT_TYPE_COLORS: Record<string, { bg: string; text: string; border: stri
     closed_club: { bg: 'bg-amber-500/15 dark:bg-amber-400/20', text: 'text-amber-700 dark:text-amber-300', border: 'border-amber-300/40 dark:border-amber-500/30', dot: 'bg-amber-500' },
 };
 
-const DEFAULT_COLOR = { bg: 'bg-brand/10', text: 'text-brand', border: 'border-brand/20', dot: 'bg-brand' };
+const DEFAULT_COLOR = { bg: 'bg-brand/15 dark:bg-brand/20', text: 'text-brand', border: 'border-brand/30 dark:border-brand/40', dot: 'bg-brand' };
 
 const MONTH_NAMES = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -63,9 +65,10 @@ const MONTH_NAMES = [
 const DAY_HEADERS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 function formatTime(date: Date) {
-    return formatISTTime(date, {
-        hour: 'numeric', minute: '2-digit', hour12: true
+    const t = formatISTTime(date, {
+        hour: '2-digit', minute: '2-digit', hour12: true
     });
+    return t.toUpperCase();
 }
 
 function formatEventType(t?: string) {
@@ -83,6 +86,85 @@ function isSameDay(a: Date, b: Date) {
     return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
+/** Formats a date strictly in Asia/Kolkata (IST) compact string: YYYYMMDDTHHmmss */
+function formatISTCompact(date: Date): string {
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+        hour12: false
+    }).formatToParts(new Date(date));
+    const get = (type: string) => parts.find(p => p.type === type)?.value || '';
+    const pad = (v: string) => v.padStart(2, '0');
+    const year = get('year');
+    const month = pad(get('month'));
+    const day = pad(get('day'));
+    let hour = get('hour');
+    if (hour === '24') hour = '00';
+    hour = pad(hour);
+    const minute = pad(get('minute'));
+    const second = pad(get('second'));
+    return `${year}${month}${day}T${hour}${minute}${second}`;
+}
+
+function handleAddToGoogleCalendar(event: PublicEvent) {
+    const startIST = formatISTCompact(event.startTime);
+    const endIST = formatISTCompact(event.endTime);
+    const text = encodeURIComponent(event.eventName);
+    const details = encodeURIComponent(
+        `Organized by: ${event.clubName}\nVenue: ${event.venueName}${event.eventType ? `\nEvent Type: ${formatEventType(event.eventType)}` : ''}`
+    );
+    const location = encodeURIComponent(event.venueName);
+    const url = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${text}&dates=${startIST}/${endIST}&ctz=Asia/Kolkata&details=${details}&location=${location}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+function handleDownloadICS(event: PublicEvent) {
+    const startIST = formatISTCompact(event.startTime);
+    const endIST = formatISTCompact(event.endTime);
+    const nowUTC = new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+    const sanitizeIcsText = (str: string) => str.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+
+    const icsLines = [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//SBG DAU//Event Portal//EN',
+        'CALSCALE:GREGORIAN',
+        'METHOD:PUBLISH',
+        'BEGIN:VTIMEZONE',
+        'TZID:Asia/Kolkata',
+        'X-LIC-LOCATION:Asia/Kolkata',
+        'BEGIN:STANDARD',
+        'TZOFFSETFROM:+0530',
+        'TZOFFSETTO:+0530',
+        'TZNAME:IST',
+        'DTSTART:19700101T000000',
+        'END:STANDARD',
+        'END:VTIMEZONE',
+        'BEGIN:VEVENT',
+        `UID:${event.id || Date.now()}-${event.startTime.getTime()}@sbg.daiict.ac.in`,
+        `DTSTAMP:${nowUTC}`,
+        `DTSTART;TZID=Asia/Kolkata:${startIST}`,
+        `DTEND;TZID=Asia/Kolkata:${endIST}`,
+        `SUMMARY:${sanitizeIcsText(event.eventName)}`,
+        `DESCRIPTION:${sanitizeIcsText(`Organized by ${event.clubName} at ${event.venueName}${event.eventType ? ` (${formatEventType(event.eventType)})` : ''}`)}`,
+        `LOCATION:${sanitizeIcsText(event.venueName)}`,
+        'STATUS:CONFIRMED',
+        'END:VEVENT',
+        'END:VCALENDAR'
+    ];
+
+    const blob = new Blob([icsLines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+    const downloadUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.setAttribute('download', `${event.eventName.trim().replace(/[^a-zA-Z0-9_-]/g, '_')}.ics`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.URL.revokeObjectURL(downloadUrl);
+}
+
 const LandingPage: React.FC = () => {
     const navigate = useNavigate();
     const [events, setEvents] = useState<PublicEvent[]>([]);
@@ -94,14 +176,18 @@ const LandingPage: React.FC = () => {
     });
     const [venues, setVenues] = useState<ApiVenue[]>([]);
     const [selectedEvent, setSelectedEvent] = useState<PublicEvent | null>(null);
-    const [selectedDayEvents, setSelectedDayEvents] = useState<PublicEvent[] | null>(null);
-    const [isMobile, setIsMobile] = useState(() => window.innerWidth < 640);
+    const [selectedDayInfo, setSelectedDayInfo] = useState<{ date: Date; events: PublicEvent[] } | null>(null);
+    const [windowWidth, setWindowWidth] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 1200);
 
     useEffect(() => {
-        const onResize = () => setIsMobile(window.innerWidth < 640);
+        const onResize = () => setWindowWidth(window.innerWidth);
         window.addEventListener('resize', onResize);
         return () => window.removeEventListener('resize', onResize);
     }, []);
+
+    const isMobile = windowWidth < 640;
+    const isTablet = windowWidth >= 640 && windowWidth < 1024;
+    const isLargeScreen = windowWidth >= 1536;
 
     const fetchEvents = useCallback(async () => {
         try {
@@ -155,8 +241,6 @@ const LandingPage: React.FC = () => {
             socket.off(SOCKET_EVENTS.BOOKING_NEW, handleRefresh);
         };
     }, [fetchEvents]);
-
-
 
     const calendarDays = useMemo(() => {
         const year = currentMonth.getFullYear();
@@ -264,6 +348,19 @@ const LandingPage: React.FC = () => {
         return weeks;
     }, [calendarDays, events]);
 
+    const currentMonthEventsCount = useMemo(() => {
+        const year = currentMonth.getFullYear();
+        const month = currentMonth.getMonth();
+        const startOfMonth = new Date(year, month, 1, 0, 0, 0, 0);
+        const endOfMonth = new Date(year, month + 1, 0, 23, 59, 59, 999);
+
+        return events.filter(event => {
+            const start = new Date(event.startTime);
+            const end = new Date(event.endTime);
+            return start <= endOfMonth && end >= startOfMonth;
+        }).length;
+    }, [events, currentMonth]);
+
     const upcomingEvents = useMemo(
         () => {
             const now = new Date();
@@ -320,39 +417,30 @@ const LandingPage: React.FC = () => {
             {/* ====== Main Content ====== */}
             <main>
                 {/* ====== Hero ====== */}
-                <section className="relative z-10 text-center px-5 sm:px-8 pt-12 sm:pt-20 pb-10 sm:pb-14 max-w-4xl mx-auto">
-                    <motion.div
-                        initial={{ opacity: 0, y: 20 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.6 }}
-                        className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-brand/20 bg-brand/5 mb-6 sm:mb-8"
+                <section className="relative z-10 text-center px-4 sm:px-6 3xl:px-12 pt-8 sm:pt-12 md:pt-14 3xl:pt-20 4k:pt-24 pb-5 sm:pb-7 3xl:pb-10 max-w-3xl 3xl:max-w-5xl 4k:max-w-6xl mx-auto">
+                    <div
+                        className="inline-flex items-center gap-2 px-3.5 py-1.5 3xl:px-5 3xl:py-2 rounded-full border border-brand/20 bg-brand/5 mb-4 sm:mb-5 3xl:mb-8 animate-fade-in-up"
                     >
-                        <Sparkles size={14} className="text-brand" />
-                        <span className="text-sm font-semibold text-brand">Campus Event Calendar</span>
-                    </motion.div>
+                        <Sparkles size={14} className="text-brand 3xl:scale-125" />
+                        <span className="text-xs sm:text-sm 3xl:text-base font-semibold text-brand">Campus Event Calendar</span>
+                    </div>
 
-                    <motion.h1
-                        initial={{ opacity: 0, y: 20 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.6, delay: 0 }}
-                        className="text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-extrabold tracking-tighter text-textPrimary leading-[1.08] pb-2"
+                    <h1
+                        className="text-3xl sm:text-4xl md:text-5xl lg:text-5xl 3xl:text-6xl 4k:text-7xl font-extrabold tracking-tighter text-textPrimary leading-[1.1] pb-1 animate-fade-in-up"
                     >
                         Discover What's
                         <br />
                         <span className="text-gradient-heading">
                             Happening on Campus
                         </span>
-                    </motion.h1>
+                    </h1>
 
-                    <motion.p
-                        initial={{ opacity: 0, y: 16 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.5, delay: 0.2 }}
-                        className="mt-6 sm:mt-8 text-base sm:text-lg text-textSecondary max-w-xl mx-auto leading-relaxed font-medium"
+                    <p
+                        className="mt-3.5 sm:mt-4 3xl:mt-6 text-sm sm:text-base 3xl:text-lg 4k:text-xl text-textSecondary max-w-lg 3xl:max-w-2xl mx-auto leading-relaxed font-normal animate-fade-in-up"
                     >
                         Browse upcoming events from clubs across campus.
                         Find something you love, or sign in to book your own venue.
-                    </motion.p>
+                    </p>
                 </section>
 
                 {/* ====== Legend ====== */}
@@ -360,7 +448,7 @@ const LandingPage: React.FC = () => {
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: 0.3 }}
-                    className="relative z-10 flex flex-wrap items-center justify-center gap-4 sm:gap-6 mb-6 px-4"
+                    className="relative z-10 flex flex-wrap items-center justify-center gap-4 sm:gap-6 3xl:gap-8 mb-4 sm:mb-5 3xl:mb-8 px-4"
                 >
                     {[
                         { key: 'co_curricular', label: 'Co-Curricular' },
@@ -369,8 +457,8 @@ const LandingPage: React.FC = () => {
                         const c = EVENT_TYPE_COLORS[key];
                         return (
                             <div key={key} className="flex items-center gap-2">
-                                <div className={`h-2.5 w-2.5 rounded-full ${c.dot}`} />
-                                <span className="text-xs font-semibold text-textSecondary">{label}</span>
+                                <div className={`h-2.5 w-2.5 3xl:h-3.5 3xl:w-3.5 rounded-full ${c.dot}`} />
+                                <span className="text-xs sm:text-sm 3xl:text-base font-semibold text-textSecondary">{label}</span>
                             </div>
                         );
                     })}
@@ -385,11 +473,11 @@ const LandingPage: React.FC = () => {
                     initial={{ opacity: 0, y: 30 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.6, delay: 0.25 }}
-                    className="relative z-10 max-w-7xl mx-auto px-5 sm:px-8 pb-8 sm:pb-16"
+                    className="relative z-10 max-w-6xl 2xl:max-w-7xl 3xl:max-w-[1720px] 4k:max-w-[2200px] uhd:max-w-[2800px] mx-auto px-4 sm:px-6 3xl:px-10 pb-8 sm:pb-12 3xl:pb-20"
                 >
                     <div className="rounded-2xl border border-borderSoft bg-card/80 backdrop-blur-sm shadow-sm overflow-hidden">
                         {/* Calendar header */}
-                        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 border-b border-borderSoft bg-hoverSoft/30">
+                        <div className="flex items-center justify-between px-4 sm:px-6 py-3 border-b border-borderSoft bg-hoverSoft/30">
                             <div className="flex items-center gap-2">
                                 <Button variant="outline" size="sm" onClick={goToday} className="rounded-lg text-xs font-semibold h-8 bg-card shadow-sm">
                                     Today
@@ -410,7 +498,7 @@ const LandingPage: React.FC = () => {
 
                             <div className="hidden sm:flex items-center gap-2 text-xs text-textMuted font-medium">
                                 <CalendarIcon size={14} />
-                                {events.length} events
+                                {currentMonthEventsCount} {currentMonthEventsCount === 1 ? 'event' : 'events'}
                             </div>
                         </div>
 
@@ -419,7 +507,7 @@ const LandingPage: React.FC = () => {
                             {DAY_HEADERS.map(d => (
                                 <div
                                     key={d}
-                                    className="py-2 sm:py-2.5 text-center text-xs sm:text-xs font-bold uppercase tracking-wider text-textSecondary border-r last:border-r-0 border-borderSoft/20"
+                                    className="py-2 text-center text-xs font-bold uppercase tracking-wider text-textSecondary border-r last:border-r-0 border-borderSoft/20"
                                 >
                                     {d}
                                 </div>
@@ -431,182 +519,195 @@ const LandingPage: React.FC = () => {
                             <div className="flex items-center justify-center py-32">
                                 <div className="h-8 w-8 border-3 border-brand/30 border-t-brand rounded-full animate-spin" />
                             </div>
-                        ) : (() => {
-                            // Centralized layout constants — single source of truth
+                        ) : (() => {                            // Centralized layout constants — adaptive across mobile, tablet, laptop, and ultra-wide screens
                             const L = {
-                                cellPad:    isMobile ? 4  : 8,    // p-1 vs p-2
-                                dayNumH:    isMobile ? 22 : 28,   // day number circle
-                                dayNumMb:   isMobile ? 2  : 4,    // margin below number
-                                barH:       isMobile ? 22 : 24,   // event bar height
-                                barGap:     isMobile ? 3  : 4,    // gap between rows
-                                maxSlots:   2,
-                                barMargin:  isMobile ? 2  : 6,    // ml/mr on bars
-                                barFont:    isMobile ? 10 : 12,   // event name font
-                                barPadX:    isMobile ? 4  : 8,    // horizontal padding in bars
-                                overflowFont: isMobile ? 10 : 11, // "+N more" font
+                                cellPad:      isMobile ? 0 : isLargeScreen ? 6 : 5,    // no padding on mobile to maximize touch target
+                                dayNumH:      isMobile ? 24 : isLargeScreen ? 26 : 24,  // sleek day number
+                                dayNumMb:     isMobile ? 2 : 3,                        // margin below number
+                                barH:         isMobile ? 36 : isLargeScreen ? 32 : 28,  // Event bar height explicitly increased to support 8px vertical padding
+                                barGap:       4,                                       // gap between rows
+                                maxSlots:     isMobile ? 1 : isTablet ? 1 : isLargeScreen ? 3 : 2,
+                                barMargin:    isMobile ? 2 : 4,                        // ml/mr on bars
+                                barFont:      isMobile ? 12 : isLargeScreen ? 12 : 11, // event name font
+                                barPadX:      12,                                      // exact 12px horizontal padding
+                                overflowFont: isMobile ? 12 : 11,
                             };
                             // Derived values
-                            const overlayTop = L.cellPad + L.dayNumH + L.dayNumMb;
+                            const overlayTop = isMobile ? (L.dayNumH + L.dayNumMb + 4) : (L.cellPad + L.dayNumH + L.dayNumMb);
                             const rowH = L.barH + L.barGap;
-                            const eventsAreaH = L.maxSlots * rowH;
-                            const spacerH = eventsAreaH; // strict 1:1 mapping with events area
-                            const overflowH = isMobile ? 16 : 18;
-                            const weekMinH = overlayTop + spacerH + overflowH + L.cellPad;
+                            const overflowH = isMobile ? 36 : 16; // larger overflow touch target
+                            const emptyMinH = isMobile ? 80 : isTablet ? 72 : isLargeScreen ? 116 : 94; // minimum cell height
 
                             return (
                             <div className="flex flex-col border-x border-borderSoft/30">
-                                {calendarWeeks.map((week, wIdx) => (
-                                    <div
-                                        key={wIdx}
-                                        className="relative grid grid-cols-7 border-b border-borderSoft/30 last:border-b-0"
-                                        style={{ height: weekMinH }}
-                                    >
+                                {calendarWeeks.map((week, wIdx) => {
+                                    const weekHasOverflow = week.days.some((day, dIdx) => {
+                                        if (!day) return false;
+                                        const count = week.events.filter(we => we.startCol <= dIdx + 1 && we.startCol + we.span - 1 >= dIdx + 1).length;
+                                        return count > L.maxSlots;
+                                    });
+                                    const visibleEvents = week.events.filter(we => we.slot < L.maxSlots);
+                                    const maxSlotUsedInWeek = visibleEvents.length > 0 ? Math.max(...visibleEvents.map(we => we.slot)) : -1;
+                                    const weekEventsH = (maxSlotUsedInWeek + 1) * rowH;
+                                    const weekOverflowH = weekHasOverflow ? overflowH : 0;
+                                    const weekH = Math.max(emptyMinH, overlayTop + weekEventsH + weekOverflowH + L.cellPad);
 
-                                        {/* Background Day Cells */}
-                                        {week.days.map((day, dIdx) => {
-                                            if (!day) {
+                                    return (
+                                        <div
+                                            key={wIdx}
+                                            className="relative grid grid-cols-7 border-b border-borderSoft/30 last:border-b-0"
+                                            style={{ height: weekH }}
+                                        >
+
+                                            {/* Background Day Cells */}
+                                            {week.days.map((day, dIdx) => {
+                                                if (!day) {
+                                                    return (
+                                                        <div
+                                                            key={`blank-${dIdx}`}
+                                                            className="border-r border-borderSoft/20 last:border-r-0 bg-hoverSoft/20"
+                                                            style={{ height: weekH }}
+                                                        />
+                                                    );
+                                                }
+
+                                                const isToday = isSameDay(day, today);
+                                                const isCurrentMonth = day.getMonth() === currentMonth.getMonth();
+
+                                                const dayEventsForCell = week.events.filter(we => we.startCol <= dIdx + 1 && we.startCol + we.span - 1 >= dIdx + 1);
+                                                const actualEventsCount = dayEventsForCell.length;
+                                                const overflow = actualEventsCount > L.maxSlots ? actualEventsCount - L.maxSlots : 0;
+                                                
+                                                // Find the lowest visual slot occupied in this specific column to snug the +1 more text under it
+                                                const visibleEventsForCell = dayEventsForCell.filter(we => we.slot < L.maxSlots);
+                                                const maxSlotUsed = visibleEventsForCell.length > 0 ? Math.max(...visibleEventsForCell.map(we => we.slot)) : -1;
+                                                const dynamicSpacerH = (maxSlotUsed + 1) * rowH;
+
                                                 return (
                                                     <div
-                                                        key={`blank-${dIdx}`}
-                                                        className="border-r border-borderSoft/20 last:border-r-0 bg-hoverSoft/20"
-                                                        style={{ height: weekMinH }}
-                                                    />
-                                                );
-                                            }
-
-                                            const isToday = isSameDay(day, today);
-                                            const isCurrentMonth = day.getMonth() === currentMonth.getMonth();
-
-                                            const dayEventsForCell = week.events.filter(we => we.startCol <= dIdx + 1 && we.startCol + we.span - 1 >= dIdx + 1);
-                                            const actualEventsCount = dayEventsForCell.length;
-                                            const overflow = actualEventsCount > L.maxSlots ? actualEventsCount - L.maxSlots : 0;
-                                            
-                                            // Find the lowest visual slot occupied in this specific column to snug the +1 more text under it
-                                            const visibleEventsForCell = dayEventsForCell.filter(we => we.slot < L.maxSlots);
-                                            const maxSlotUsed = visibleEventsForCell.length > 0 ? Math.max(...visibleEventsForCell.map(we => we.slot)) : -1;
-                                            const dynamicSpacerH = (maxSlotUsed + 1) * rowH;
-
-                                            return (
-                                                <div
-                                                    key={day.toISOString()}
-                                                    onClick={() => {
-                                                        if (dayEventsForCell.length > 0) {
-                                                            setSelectedDayEvents(dayEventsForCell.map(we => we.event));
-                                                        }
-                                                    }}
-                                                    className={`
-                                                    border-r border-borderSoft/20 last:border-r-0
-                                                    transition-colors ${dayEventsForCell.length > 0 ? 'cursor-pointer' : 'cursor-default'}
-                                                    ${isToday ? 'bg-brand/4 dark:bg-brand/6' : ''}
-                                                    ${!isCurrentMonth ? 'opacity-40' : ''}
-                                                    hover:bg-hoverSoft/40
-                                                `}
-                                                    style={{
-                                                        padding: L.cellPad,
-                                                        height: weekMinH,
-                                                        display: 'grid',
-                                                        gridTemplateRows: `${L.dayNumH}px ${dynamicSpacerH}px ${overflowH}px`,
-                                                        rowGap: `${L.dayNumMb}px`,
-                                                        alignContent: 'start'
-                                                    }}
-                                                >
-                                                    <div className="flex items-start">
-                                                        <span
-                                                            className={`
-                                                            inline-flex items-center justify-center font-semibold z-20 relative
-                                                            ${isToday
-                                                                    ? 'rounded-full bg-brand text-white shadow-sm shadow-brand/30'
-                                                                    : 'text-textPrimary'
-                                                                }
-                                                        `}
-                                                            style={{
-                                                                height: L.dayNumH,
-                                                                width: L.dayNumH,
-                                                                fontSize: isMobile ? 12 : 14,
-                                                            }}
-                                                        >
-                                                            {day.getDate()}
-                                                        </span>
-                                                    </div>
-
-                                                    {/* Spacer — dynamically aligns with the lowest visible tag on this day */}
-                                                    <div />
-
-                                                    {overflow > 0 && (
-                                                        <button
-                                                            onClick={() => {
-                                                                const dayEvents = week.events.filter(we => we.startCol <= dIdx + 1 && we.startCol + we.span - 1 >= dIdx + 1).map(we => we.event);
-                                                                setSelectedDayEvents(dayEvents);
-                                                            }}
-                                                            className="w-full text-left font-semibold text-brand hover:text-brandLink transition-colors z-20 cursor-pointer select-none truncate"
-                                                            style={{
-                                                                fontSize: L.overflowFont,
-                                                                lineHeight: `${overflowH}px`,
-                                                                paddingLeft: 2,
-                                                                paddingRight: 2,
-                                                            }}
-                                                        >
-                                                            +{overflow} more
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            );
-                                        })}
-
-                                        <div
-                                            className="absolute left-0 right-0 bottom-0 pointer-events-none grid grid-cols-7 content-start z-10"
-                                            style={{
-                                                top: overlayTop,
-                                                gridAutoRows: `${rowH}px`,
-                                            }}
-                                        >
-                                            {week.events.filter(we => we.slot < L.maxSlots).map((we, eIdx) => {
-                                                const c = getColor(we.event.eventType);
-                                                const venueTag = getVenueTag(we.event);
-                                                return (
-                                                    <button
-                                                        key={`${we.event.id}-${eIdx}`}
-                                                        onClick={() => setSelectedEvent(we.event)}
+                                                        key={day.toISOString()}
+                                                        onClick={() => {
+                                                            if (dayEventsForCell.length > 0) {
+                                                                setSelectedDayInfo({ date: day, events: dayEventsForCell.map(we => we.event) });
+                                                            }
+                                                        }}
                                                         className={`
-                                                        pointer-events-auto flex items-center justify-start text-left font-medium overflow-hidden
-                                                        transition-all hover:brightness-95 border cursor-pointer select-none
-                                                        ${c.bg} ${c.text} ${c.border}
-                                                        ${we.isStart ? 'rounded-l sm:rounded-l-md' : 'rounded-l-none border-l-0'}
-                                                        ${we.isEnd ? 'rounded-r sm:rounded-r-md' : 'rounded-r-none border-r-0'}
+                                                        border-r border-borderSoft/20 last:border-r-0
+                                                        transition-colors ${dayEventsForCell.length > 0 ? 'cursor-pointer hover:bg-hoverSoft/40' : 'cursor-default'}
+                                                        ${isToday ? 'bg-brand/4 dark:bg-brand/6' : ''}
+                                                        ${!isCurrentMonth ? 'opacity-40' : ''}
+                                                        ${isMobile ? '' : ''}
                                                     `}
                                                         style={{
-                                                            gridColumn: `${we.startCol} / span ${we.span}`,
-                                                            gridRow: we.slot + 1,
-                                                            height: L.barH,
-                                                            minHeight: L.barH,
-                                                            lineHeight: `${L.barH}px`,
-                                                            fontSize: L.barFont,
-                                                            paddingLeft: L.barPadX,
-                                                            paddingRight: L.barPadX,
-                                                            marginLeft: we.isStart ? L.barMargin : 0,
-                                                            marginRight: we.isEnd ? L.barMargin : 0,
+                                                            padding: L.cellPad,
+                                                            height: weekH,
+                                                            display: 'grid',
+                                                            gridTemplateRows: `${L.dayNumH}px ${dynamicSpacerH}px ${overflowH}px`,
+                                                            rowGap: `${L.dayNumMb}px`,
+                                                            alignContent: 'start'
                                                         }}
-                                                        title={venueTag ? `${we.event.eventName} (${venueTag.long})` : we.event.eventName}
                                                     >
-                                                        <span className="truncate min-w-0 flex-1 inline-block leading-none">
-                                                            {(we.isStart || we.startCol === 1) && (
-                                                                <>
-                                                                    {we.event.eventName}
-                                                                </>
-                                                            )}
-                                                        </span>
-                                                        {venueTag && (we.isStart || we.startCol === 1) && (
-                                                            <span className={`${VENUE_TAG_CLASS} ml-0.5 sm:ml-1 p-px sm:p-0.5 text-[10px] leading-none`}>
-                                                                <MapPinOff size={isMobile ? 8 : 10} aria-hidden="true" />
-                                                                <span className="sr-only lg:not-sr-only">{venueTag.short}</span>
+                                                        <div className="flex items-start">
+                                                            <span
+                                                                className={`
+                                                                inline-flex items-center justify-center font-semibold z-20 relative
+                                                                ${isToday
+                                                                        ? 'rounded-full bg-brand text-white shadow-sm shadow-brand/30'
+                                                                        : 'text-textPrimary'
+                                                                    }
+                                                            `}
+                                                                style={{
+                                                                    height: L.dayNumH,
+                                                                    width: L.dayNumH,
+                                                                    fontSize: isMobile ? 11 : 13,
+                                                                }}
+                                                            >
+                                                                {day.getDate()}
                                                             </span>
+                                                        </div>
+
+                                                        {/* Spacer — dynamically aligns with the lowest visible tag on this day */}
+                                                        <div />
+
+                                                        {overflow > 0 && (
+                                                            <button
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    const dayEvents = week.events.filter(we => we.startCol <= dIdx + 1 && we.startCol + we.span - 1 >= dIdx + 1).map(we => we.event);
+                                                                    setSelectedDayInfo({ date: day, events: dayEvents });
+                                                                }}
+                                                                className="w-full text-left font-semibold text-brand hover:text-brandLink transition-colors z-20 cursor-pointer select-none truncate"
+                                                                style={{
+                                                                    fontSize: L.overflowFont,
+                                                                    lineHeight: `${overflowH}px`,
+                                                                    paddingLeft: 2,
+                                                                    paddingRight: 2,
+                                                                }}
+                                                            >
+                                                                +{overflow} more
+                                                            </button>
                                                         )}
-                                                    </button>
+                                                    </div>
                                                 );
                                             })}
+
+                                            <div
+                                                className="absolute left-0 right-0 bottom-0 pointer-events-none grid grid-cols-7 content-start z-10"
+                                                style={{
+                                                    top: overlayTop,
+                                                    gridAutoRows: `${rowH}px`,
+                                                }}
+                                            >
+                                                {week.events.filter(we => we.slot < L.maxSlots).map((we, eIdx) => {
+                                                    const c = getColor(we.event.eventType);
+                                                    const venueTag = getVenueTag(we.event);
+                                                    const label = venueTag ? `${we.event.eventName} (${venueTag.long})` : we.event.eventName;
+                                                    return (
+                                                        <button
+                                                            key={`${we.event.id}-${eIdx}`}
+                                                            onClick={() => setSelectedEvent(we.event)}
+                                                            aria-label={label}
+                                                            className={`
+                                                            pointer-events-auto flex items-center justify-start text-left font-medium overflow-hidden
+                                                            transition-all cursor-pointer select-none border-t border-b border-r
+                                                            ${c.bg} ${c.text} border-transparent hover:brightness-95
+                                                            ${we.isStart ? 'rounded-l sm:rounded-l-md border-l-[3px]' : 'rounded-l-none border-l-0'}
+                                                            ${we.isEnd ? 'rounded-r sm:rounded-r-md' : 'rounded-r-none border-r-0'}
+                                                        `}
+                                                            style={{
+                                                                gridColumn: `${we.startCol} / span ${we.span}`,
+                                                                gridRow: we.slot + 1,
+                                                                height: L.barH,
+                                                                minHeight: L.barH,
+                                                                lineHeight: `${L.barH}px`,
+                                                                fontSize: L.barFont,
+                                                                paddingLeft: L.barPadX,
+                                                                paddingRight: L.barPadX,
+                                                                marginLeft: we.isStart ? L.barMargin : 0,
+                                                                marginRight: we.isEnd ? L.barMargin : 0,
+                                                            }}
+                                                            title={label}
+                                                        >
+                                                            <span className="truncate min-w-0 flex-1 inline-block leading-normal">
+                                                                {(we.isStart || we.startCol === 1) && (
+                                                                    <>
+                                                                        {we.event.eventName}
+                                                                    </>
+                                                                )}
+                                                            </span>
+                                                            {venueTag && (we.isStart || we.startCol === 1) && (
+                                                                <span className={`${VENUE_TAG_CLASS} ml-0.5 sm:ml-1 p-px sm:p-0.5 text-[10px] leading-none`}>
+                                                                    <MapPinOff size={isMobile ? 8 : 10} aria-hidden="true" />
+                                                                    <span className="hidden lg:inline">{venueTag.short}</span>
+                                                                </span>
+                                                            )}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
                                         </div>
-                                    </div>
-                                ))}
+                                    );
+                                })}
                             </div>
                             );
                         })()}
@@ -737,7 +838,7 @@ const LandingPage: React.FC = () => {
                                             <div>
                                                 <p className="text-sm font-semibold text-textPrimary">
                                                     <span className="truncate">
-                                                        {selectedEvent.startTime.toDateString() === selectedEvent.endTime.toDateString()
+                                                        {isSameDay(selectedEvent.startTime, selectedEvent.endTime)
                                                         ? formatISTDate(selectedEvent.startTime, {
                                                             month: 'short', day: 'numeric', year: 'numeric'
                                                         })
@@ -780,6 +881,30 @@ const LandingPage: React.FC = () => {
                                                 </div>
                                             </div>
                                         )}
+
+                                        {/* Add to Calendar actions */}
+                                        <div className="pt-2 border-t border-borderSoft/60 flex flex-col sm:flex-row gap-2">
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => handleAddToGoogleCalendar(selectedEvent)}
+                                                className="flex-1 flex items-center justify-center gap-2 h-9 rounded-xl font-semibold text-xs border-borderSoft hover:bg-hoverSoft active:scale-[0.99] transition-all cursor-pointer"
+                                            >
+                                                <CalendarPlus size={15} className="text-brand" />
+                                                <span>Google Calendar</span>
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => handleDownloadICS(selectedEvent)}
+                                                className="flex-1 flex items-center justify-center gap-2 h-9 rounded-xl font-semibold text-xs border-borderSoft hover:bg-hoverSoft active:scale-[0.99] transition-all cursor-pointer"
+                                            >
+                                                <Download size={15} className="text-textSecondary" />
+                                                <span>Download .ics</span>
+                                            </Button>
+                                        </div>
                                     </div>
                                 </div>
 
@@ -792,13 +917,13 @@ const LandingPage: React.FC = () => {
 
                 {/* ====== "Day view" Modal ====== */}
                 <AnimatePresence>
-                    {selectedDayEvents && (
+                    {selectedDayInfo && (
                         <motion.div
                             initial={{ opacity: 0 }}
                             animate={{ opacity: 1 }}
                             exit={{ opacity: 0 }}
                             className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-sm"
-                            onClick={() => setSelectedDayEvents(null)}
+                            onClick={() => setSelectedDayInfo(null)}
                         >
                             <motion.div
                                 initial={{ y: '20%', opacity: 0 }}
@@ -811,35 +936,46 @@ const LandingPage: React.FC = () => {
                                 <div className="p-5 sm:p-6">
                                     <div className="flex items-center justify-between mb-4">
                                         <h3 className="text-lg font-bold text-textPrimary">
-                                            {formatISTDate(selectedDayEvents[0]?.startTime, {
+                                            {formatISTDate(selectedDayInfo.date, {
                                                 weekday: 'long', month: 'short', day: 'numeric'
                                             })}
                                         </h3>
                                         <button
-                                            onClick={() => setSelectedDayEvents(null)}
+                                            onClick={() => setSelectedDayInfo(null)}
                                             className="p-2 rounded-xl hover:bg-hoverSoft transition-colors text-textMuted cursor-pointer"
                                         >
                                             <X size={18} />
                                         </button>
                                     </div>
                                     <div className="space-y-2 max-h-[60dvh] overflow-y-auto">
-                                        {[...selectedDayEvents].sort((a, b) => a.startTime.getTime() - b.startTime.getTime()).map(event => {
+                                        {[...selectedDayInfo.events].sort((a, b) => a.startTime.getTime() - b.startTime.getTime()).map(event => {
                                             const c = getColor(event.eventType);
+                                            const isMultiDay = !isSameDay(event.startTime, event.endTime);
                                             const venueTag = getVenueTag(event);
                                             return (
                                                 <button
                                                     key={event.id}
                                                     onClick={() => {
-                                                        setSelectedDayEvents(null);
+                                                        setSelectedDayInfo(null);
                                                         setSelectedEvent(event);
                                                     }}
                                                     className={`w-full text-left rounded-xl p-3.5 border transition-all hover:shadow-md active:scale-[0.98] ${c.bg} ${c.border}`}
                                                 >
-                                                    <p className={`font-semibold text-sm ${c.text}`}>{event.eventName}</p>
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <p className={`font-semibold text-sm ${c.text}`}>{event.eventName}</p>
+                                                        {isMultiDay && (
+                                                            <span className="shrink-0 text-[9px] uppercase tracking-wider font-bold px-1.5 py-0.5 rounded bg-brand/10 text-brand border border-brand/20">Multi-Day</span>
+                                                        )}
+                                                    </div>
                                                     <p className="text-xs text-textSecondary mt-1">
-                                                        {formatTime(event.startTime)} – {formatTime(event.endTime)} · {event.venueName}
+                                                        {event.clubName} · {event.venueName}
                                                     </p>
-                                                    <p className="text-xs text-textMuted mt-0.5">{event.clubName}</p>
+                                                    <p className="text-xs text-textMuted mt-1">
+                                                        {isMultiDay
+                                                            ? `${formatISTDate(event.startTime, { month: 'short', day: 'numeric' })} ${formatTime(event.startTime)} – ${formatISTDate(event.endTime, { month: 'short', day: 'numeric' })} ${formatTime(event.endTime)}`
+                                                            : `${formatTime(event.startTime)} – ${formatTime(event.endTime)}`
+                                                        }
+                                                    </p>
                                                     {venueTag && (
                                                         <span className={`${VENUE_TAG_CLASS} mt-1.5 px-1.5 py-0.5 text-[10px]`}>
                                                             <MapPinOff size={10} /> {venueTag.long}
@@ -850,8 +986,6 @@ const LandingPage: React.FC = () => {
                                         })}
                                     </div>
                                 </div>
-
-                                <div className="pb-safe sm:pb-0" />
                             </motion.div>
                         </motion.div>
                     )}

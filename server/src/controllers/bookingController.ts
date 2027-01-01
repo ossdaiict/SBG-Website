@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import { db } from '../db';
 
 import { randomUUID } from 'crypto';
+import { invalidatePublicBookings } from '../cache';
 import { io } from '../server';
 import { checkPendingEventReports } from '../services/eventReportService';
 import {
@@ -10,7 +11,6 @@ import {
   insertVenueBookings,
   isValidDate,
   lockVenues,
-  MIN_DAYS_BY_EVENT,
   notifyPendingBookings,
   performVenueConflictCheck,
   validateTimeSlots,
@@ -29,7 +29,7 @@ type BookingRequestBody = {
   bookingName?: string;
 };
 
-
+const VALID_EVENT_TYPES: EventType[] = ['co_curricular', 'open_all', 'closed_club', 'meet'];
 
 export const createBooking = async (req: Request, res: Response) => {
   const {
@@ -64,9 +64,9 @@ export const createBooking = async (req: Request, res: Response) => {
   let eventType: EventType = 'meet';
 
   if (bookingMode === 'event') {
-    // Fetch event name, type, and status
+    // Fetch event details
     const { rows: fetchedEventRows } = await db.query(
-      'SELECT name, event_type, status FROM events WHERE id = $1',
+      'SELECT name, event_type, status, date, end_date FROM events WHERE id = $1',
       [event_id]
     );
 
@@ -80,9 +80,25 @@ export const createBooking = async (req: Request, res: Response) => {
 
     eventName = fetchedEventRows[0].name;
     eventType = fetchedEventRows[0].event_type as EventType;
+
+    const eventEnd = new Date(fetchedEventRows[0].end_date || fetchedEventRows[0].date);
+
+    if (eventEnd.getTime() < Date.now()) {
+      return res.status(400).json({ error: 'Cannot create bookings for an event that has already concluded.' });
+    }
+
+    for (const slot of timeSlots) {
+      const slotEnd = new Date(slot.endTime);
+
+      if (slotEnd > eventEnd) {
+        return res.status(400).json({
+          error: `Cannot book venue slot after the event ends. Event ends at ${eventEnd.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}.`
+        });
+      }
+    }
   }
 
-  if (!Object.keys(MIN_DAYS_BY_EVENT).includes(eventType)) {
+  if (!VALID_EVENT_TYPES.includes(eventType)) {
     return res.status(400).json({ error: 'Invalid eventType' });
   }
 
@@ -91,27 +107,10 @@ export const createBooking = async (req: Request, res: Response) => {
     return res.status(400).json({ error: slotError });
   }
 
-  if (bookingMode === 'event' && event_id) {
-    const { rows: eventRows } = await db.query(
-      `SELECT COALESCE(e.end_date, e.date) as dynamic_end_date
-       FROM events e
-       WHERE e.id = $1`,
-      [event_id]
-    );
-    if (eventRows.length > 0) {
-      const eventDate = new Date(eventRows[0].dynamic_end_date);
-      eventDate.setHours(0, 0, 0, 0);
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      if (eventDate < today) {
-        return res.status(400).json({ error: 'Cannot create bookings for an event that has already concluded.' });
-      }
-    }
-  }
-
-  const issueFlag = computeIssueFlag(timeSlots, eventType);
+  const issueFlag = await computeIssueFlag(timeSlots, eventType);
 
   const client = await db.connect();
+  let released = false;
   try {
     await client.query('BEGIN');
 
@@ -123,8 +122,15 @@ export const createBooking = async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'One or more venues not found' });
     }
 
+    const inactiveVenues = venues.filter((v: any) => v.is_active === false);
+    if (inactiveVenues.length > 0) {
+      await client.query('ROLLBACK');
+      const names = inactiveVenues.map((v: any) => v.name).join(', ');
+      return res.status(400).json({ error: `The following venue(s) are currently disabled for booking: ${names}` });
+    }
+
     const { rows: clubRows } = await client.query(
-      'SELECT id, group_category, name FROM clubs WHERE id = $1',
+      'SELECT id, name FROM clubs WHERE id = $1',
       [clubId]
     );
     const club = clubRows[0];
@@ -197,68 +203,83 @@ export const createBooking = async (req: Request, res: Response) => {
     });
 
     await client.query('COMMIT');
+    client.release();
+    released = true;
 
-    const pendingForEmail = createdBookings.filter((b) => b.status === 'pending');
-    if (pendingForEmail.length > 0) {
-      await notifyPendingBookings({
-        bookings: pendingForEmail,
-        venues,
-        eventName,
-        eventType,
-        clubId,
-        clubName: club.name,
-        batchId,
-      });
-    }
+    invalidatePublicBookings();
 
-    // Also emit for auto-approved bookings so they show up on the club's own dashboard and public calendar instantly
-    const approvedBookings = createdBookings.filter((b) => b.status === 'approved');
-    if (approvedBookings.length > 0) {
-      io.to(`club:${clubId}`).emit('booking:status_changed', {
-        bookingId: approvedBookings[0].id,
-        status: 'approved',
-        eventName,
-        clubId,
-      });
-      io.emit('events:updated');
-
-      const { sendBulkBookingProcessedEmail } = await import('../services/email');
-      const clubEmailRows = await db.query('SELECT email FROM clubs WHERE id = $1', [clubId]);
-      const clubEmail = clubEmailRows.rows[0]?.email;
-
-      if (clubEmail) {
-        const approvedVenues = approvedBookings.map((b) => {
-          const venue = venues.find((v) => v.id === b.venue_id);
-          return venue?.name || 'Venue';
-        });
-
-        const date = new Date(approvedBookings[0].start_time).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' });
-        const startStr = new Date(approvedBookings[0].start_time).toLocaleTimeString('en-IN', {
-            timeZone: 'Asia/Kolkata',
-            hour: '2-digit', minute: '2-digit' });
-        const endStr = new Date(approvedBookings[0].end_time).toLocaleTimeString('en-IN', {
-            timeZone: 'Asia/Kolkata',
-            hour: '2-digit', minute: '2-digit' });
-
-        await sendBulkBookingProcessedEmail(
-          clubEmail,
+    try {
+      const pendingForEmail = createdBookings.filter((b) => b.status === 'pending');
+      if (pendingForEmail.length > 0) {
+        await notifyPendingBookings({
+          bookings: pendingForEmail,
+          venues,
           eventName,
-          date,
-          startStr,
-          endStr,
-          approvedVenues,
-          []
-        );
+          eventType,
+          clubId,
+          clubName: club.name,
+          batchId,
+        });
       }
+
+      const approvedBookings = createdBookings.filter((b) => b.status === 'approved');
+      if (approvedBookings.length > 0) {
+        io.to(`club:${clubId}`).emit('booking:status_changed', {
+          bookingId: approvedBookings[0].id,
+          status: 'approved',
+          eventName,
+          clubId,
+        });
+        io.emit('events:updated');
+
+        const { sendBulkBookingProcessedEmail } = await import('../services/email');
+        const clubEmailRows = await db.query('SELECT email FROM clubs WHERE id = $1', [clubId]);
+        const clubEmail = clubEmailRows.rows[0]?.email;
+
+        if (clubEmail) {
+          const approvedVenues = approvedBookings.map((b) => {
+            const venue = venues.find((v) => v.id === b.venue_id);
+            return venue?.name || 'Venue';
+          });
+
+          const date = new Date(approvedBookings[0].start_time).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' });
+          const startStr = new Date(approvedBookings[0].start_time).toLocaleTimeString('en-IN', {
+              timeZone: 'Asia/Kolkata',
+              hour: '2-digit', minute: '2-digit' });
+          const endStr = new Date(approvedBookings[0].end_time).toLocaleTimeString('en-IN', {
+              timeZone: 'Asia/Kolkata',
+              hour: '2-digit', minute: '2-digit' });
+
+          await sendBulkBookingProcessedEmail(
+            clubEmail,
+            eventName,
+            date,
+            startStr,
+            endStr,
+            approvedVenues,
+            []
+          );
+        }
+      }
+    } catch (notifyErr) {
+      console.error('Post-booking notifications failed:', notifyErr);
     }
 
     return res.status(201).json(createdBookings);
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (!released) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // ignore rollback errors so we surface the original failure
+      }
+    }
     console.error('Create booking failed:', err);
     return res.status(500).json({ error: (err as Error).message });
   } finally {
-    client.release();
+    if (!released) {
+      client.release();
+    }
   }
 };
 
@@ -297,20 +318,31 @@ export const checkConflict = async (req: Request, res: Response) => {
 
   try {
     if (finalVenueIds.length > 0) {
+      const allBusyVenueIds = new Set<string>();
+      let firstConflictMessage = '';
+
       for (const slot of timeSlots) {
-        const { conflict: venueConflict, message: venueMessage } = await performVenueConflictCheck(finalVenueIds, slot.startTime, slot.endTime);
+        const { conflict: venueConflict, message: venueMessage, conflictingVenueIds } = await performVenueConflictCheck(finalVenueIds, slot.startTime, slot.endTime);
         if (venueConflict) {
-          return res.json({ hasConflict: true, message: venueMessage });
+          if (!firstConflictMessage) firstConflictMessage = venueMessage;
+          conflictingVenueIds?.forEach(id => allBusyVenueIds.add(id));
         }
+      }
+
+      if (allBusyVenueIds.size > 0) {
+        return res.json({
+          hasConflict: true,
+          message: firstConflictMessage,
+          busyVenueIds: Array.from(allBusyVenueIds)
+        });
       }
     }
 
-    return res.json({ hasConflict: false, message: '' });
+    return res.json({ hasConflict: false, message: '', busyVenueIds: [] });
   } catch (err) {
     return res.status(500).json({ error: (err as Error).message });
   }
 };
-
 
 export const getBusyVenues = async (req: Request, res: Response) => {
   const startTime = req.query.startTime as string;
@@ -358,47 +390,60 @@ export const updateBookingTimings = async (req: Request, res: Response) => {
   }
 
   try {
-    const clubResult = await db.query(
-      'SELECT id FROM clubs WHERE email = $1 LIMIT 1',
-      [req.user?.email]
-    );
+    const isAdmin = req.user?.role === 'admin';
+    let clubId: string | undefined;
 
-    if (clubResult.rows.length === 0) {
-      return res.status(404).json({ error: 'Club not found for this account' });
+    if (!isAdmin) {
+      const clubResult = await db.query(
+        'SELECT id FROM clubs WHERE email = $1 LIMIT 1',
+        [req.user?.email]
+      );
+
+      if (clubResult.rows.length === 0) {
+        return res.status(404).json({ error: 'Club not found for this account' });
+      }
+      clubId = clubResult.rows[0].id;
     }
-    const clubId = clubResult.rows[0].id;
 
-    const bookingRes = await db.query(
-      'SELECT id, venue_id, status, event_id FROM bookings WHERE (batch_id = $1 OR id = $1) AND club_id = $2',
-      [batchId, clubId]
-    );
+    const bookingRes = isAdmin
+      ? await db.query('SELECT id, venue_id, status, event_id FROM bookings WHERE (batch_id = $1 OR id = $1)', [batchId])
+      : await db.query('SELECT id, venue_id, status, event_id FROM bookings WHERE (batch_id = $1 OR id = $1) AND club_id = $2', [batchId, clubId]);
+
     if (bookingRes.rows.length === 0) {
-      return res.status(404).json({ error: 'Bookings not found or not owned by you' });
+      return res.status(404).json({ error: 'Bookings not found' });
     }
 
     const bookingIds = bookingRes.rows.map((b: any) => b.id);
     const venueIds = bookingRes.rows.map((b: any) => b.venue_id);
     const eventId = bookingRes.rows[0].event_id;
 
-    // Fetch event type — for meets (no event_id), it's implicitly closed_club
+    // Fetch event type and validate timeframe — for meets (no event_id), it's implicitly closed_club
     let eventType: EventType | null = null;
     let eventApproved = true;
     if (!eventId) {
       eventType = 'closed_club';
     } else if (eventId) {
-      const { rows: eventRows } = await db.query('SELECT event_type, status FROM events WHERE id = $1', [eventId]);
+      const { rows: eventRows } = await db.query('SELECT event_type, status, date, end_date FROM events WHERE id = $1', [eventId]);
       if (eventRows.length > 0) {
         eventType = eventRows[0].event_type as EventType;
         eventApproved = eventRows[0].status === 'active';
+        const eventEnd = new Date(eventRows[0].end_date || eventRows[0].date);
+        const newEnd = new Date(endTime);
+
+        if (newEnd > eventEnd) {
+          return res.status(400).json({
+            error: `Cannot update booking timing after the event ends (${eventEnd.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}).`
+          });
+        } 
       }
     }
 
-    if (!eventType || !Object.keys(MIN_DAYS_BY_EVENT).includes(eventType)) {
+    if (!eventType || !VALID_EVENT_TYPES.includes(eventType)) {
       return res.status(400).json({ error: 'Invalid or missing event type for booking' });
     }
 
     // Constraint evaluation
-    const issueFlag = computeIssueFlag([{ startTime, endTime }], eventType);
+    const issueFlag = isAdmin ? null : await computeIssueFlag([{ startTime, endTime }], eventType);
 
     // Same fix applied here: this endpoint has the identical check-then-write
     // shape (performVenueConflictCheck, then separate UPDATE queries), so it
@@ -457,6 +502,7 @@ export const updateBookingTimings = async (req: Request, res: Response) => {
     }
 
     io.emit('events:updated');
+    invalidatePublicBookings();
 
     return res.json({ success: true });
   } catch (err: any) {

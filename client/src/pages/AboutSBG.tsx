@@ -68,7 +68,7 @@ interface Member {
     organization_type: string;
 }
 
-const SBG_DESCRIPTION = `The students of DAU (Formerly DAU) have constituted a self-governing democratic organization called DAU Student Body Government, to achieve the following:`;
+const SBG_DESCRIPTION = `The students of DAU (Formerly DAIICT) have constituted a self-governing democratic organization called DAU Student Body Government, to achieve the following:`;
 
 const SBG_OBJECTIVES = [
     'Monitoring and regulation of all student activities.',
@@ -105,7 +105,7 @@ const Panel: React.FC<{
                 <span className="h-8 w-8 shrink-0 rounded-lg bg-brand/10 text-brand flex items-center justify-center">
                     {icon}
                 </span>
-                <h3 className="font-bold text-textPrimary text-sm sm:text-base truncate">{title}</h3>
+                <h2 className="font-bold text-textPrimary text-sm sm:text-base truncate">{title}</h2>
             </div>
             {action}
         </div>
@@ -115,24 +115,15 @@ const Panel: React.FC<{
 
 const getInitials = (name: string) => name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
 
-// Module-level cache to remember which images failed to load
-// This prevents flickering and repeated 404 network requests when the component re-renders
-const missingImageCache: Record<string, boolean> = {};
+const MemberAvatar = ({ member, settings }: { member: Member; settings?: Record<string, string> }) => {
+    const expectedKey = member.designation.trim().toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
+    const dbPhoto = settings?.[`sbg_photo_${expectedKey}`];
 
-const MemberAvatar = ({ member }: { member: Member }) => {
-    // Map to designation instead of name so it's reusable every year
-    // "Convener" -> "convener.jpg"
-    // "Dy. Convener" -> "dy_convener.jpg"
-    const expectedFilename = member.designation.trim().toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '') + '.jpg';
+    const [imgError, setImgError] = useState(false);
 
-    const photoPath = `/sbg_photos/${expectedFilename}`;
-
-    const [imgError, setImgError] = useState(() => !!missingImageCache[photoPath]);
-
-
-    if (imgError) {
+    if (!dbPhoto || imgError) {
         return (
-            <div className="h-11 w-11 rounded-full bg-gradient-to-br from-brand/20 to-brand/5 border border-borderSoft/60 flex items-center justify-center shrink-0">
+            <div className="h-11 w-11 rounded-full bg-gradient-to-br from-brand/20 to-brand/5 border border-borderSoft/60 flex items-center justify-center shrink-0 shadow-sm">
                 <span className="text-sm font-bold text-brand">{getInitials(member.full_name)}</span>
             </div>
         );
@@ -140,13 +131,12 @@ const MemberAvatar = ({ member }: { member: Member }) => {
 
     return (
         <img
-            src={photoPath}
+            src={dbPhoto}
             alt={member.full_name}
-            onError={() => {
-                missingImageCache[photoPath] = true;
-                setImgError(true);
-            }}
-            className="h-11 w-11 rounded-full object-cover border border-borderSoft/60 shrink-0 bg-card"
+            width="44"
+            height="44"
+            onError={() => setImgError(true)}
+            className="h-11 w-11 rounded-full object-cover border border-borderSoft/60 shrink-0 bg-card shadow-sm aspect-square"
         />
     );
 };
@@ -233,7 +223,7 @@ const AboutSBG: React.FC = () => {
     return (
         <div className="min-h-dvh bg-bgMain">
 
-            <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 sm:py-10">
+            <main className="max-w-7xl 3xl:max-w-[1800px] 4k:max-w-[2400px] uhd:max-w-[3200px] mx-auto px-4 sm:px-6 3xl:px-12 py-8 sm:py-10 3xl:py-16">
 
                 {/* ====== Page title bar (left-aligned, dashboard style) ====== */}
                 <motion.div
@@ -326,7 +316,7 @@ const AboutSBG: React.FC = () => {
                                         </div>
                                         <div className="flex items-center gap-3 rounded-xl border border-borderSoft/60 bg-card hover:bg-hoverSoft/20 transition-all px-4 py-3 shadow-sm relative z-10">
                                             <span className="h-9 w-9 rounded-lg bg-card border border-brand/20 flex items-center justify-center shrink-0 overflow-hidden">
-                                                <img src={sbgClub?.logo_url || "/sbg_logo.webp"} alt="SBG" width="36" height="36" className="w-full h-full" loading="lazy" />
+                                                <img src={sbgClub?.logo_url || "/sbg_logo.webp"} alt="Student Body Government Logo" width="36" height="36" className="w-full h-full" loading="lazy" />
                                             </span>
                                             <div className="min-w-0">
                                                 <p className="font-semibold text-textPrimary text-sm">Student Body Government (SBG)</p>
@@ -350,7 +340,7 @@ const AboutSBG: React.FC = () => {
                                         >
                                             {ecClub?.logo_url ? (
                                                 <span className="h-9 w-9 rounded-lg bg-card border border-brand/20 flex items-center justify-center shrink-0 overflow-hidden">
-                                                    <img src={ecClub.logo_url} alt="EC" width="36" height="36" className="w-full h-full object-cover" loading="lazy" />
+                                                    <img src={ecClub.logo_url} alt="Election Commission Logo" width="36" height="36" className="w-full h-full object-cover" loading="lazy" />
                                                 </span>
                                             ) : (
                                                 <span className="h-9 w-9 rounded-lg bg-violet-500/15 text-violet-600 dark:text-violet-400 flex items-center justify-center shrink-0">
@@ -382,7 +372,7 @@ const AboutSBG: React.FC = () => {
                                             transition={{ delay: i * 0.05 }}
                                             className="flex items-center gap-3 rounded-xl border border-borderSoft/50 bg-hoverSoft/10 hover:bg-hoverSoft/30 hover:border-brand/30 transition-colors p-3"
                                         >
-                                            <MemberAvatar member={member} />
+                                            <MemberAvatar member={member} settings={settings} />
                                             <div className="min-w-0 flex-1">
                                                 <p className="font-semibold text-textPrimary text-sm truncate">{member.full_name}</p>
                                                 <div className="flex flex-wrap items-center gap-2 mt-1">
@@ -488,7 +478,7 @@ const AboutSBG: React.FC = () => {
                         <DialogHeader className="mb-6 space-y-1 pr-8">
                             <div className="flex items-center gap-3 mb-2">
                                 {ecClub?.logo_url ? (
-                                    <img src={ecClub.logo_url} alt="EC Logo" className="h-10 w-10 shrink-0 rounded-xl object-cover bg-card border border-borderSoft/60 shadow-sm overflow-hidden" />
+                                    <img src={ecClub.logo_url} alt="EC Logo" width="40" height="40" className="h-10 w-10 shrink-0 rounded-xl object-cover bg-card border border-borderSoft/60 shadow-sm overflow-hidden aspect-square" />
                                 ) : (
                                     <span className="h-10 w-10 shrink-0 rounded-xl bg-violet-500/15 text-violet-600 dark:text-violet-400 flex items-center justify-center">
                                         <Building2 size={20} />
@@ -536,7 +526,7 @@ const AboutSBG: React.FC = () => {
                                             <div key={member.id} className="flex items-center gap-3 p-2.5 rounded-xl bg-hoverSoft/20 border border-borderSoft/40">
                                                 <div className="h-9 w-9 rounded-full bg-violet-500/15 border border-violet-500/20 flex items-center justify-center shrink-0 overflow-hidden">
                                                     {((member as any).profile_picture_url || (member as any).photo_url) ? (
-                                                        <img src={(member as any).profile_picture_url || (member as any).photo_url} alt={member.full_name} className="h-full w-full object-cover" />
+                                                        <img src={(member as any).profile_picture_url || (member as any).photo_url} alt={member.full_name} width="36" height="36" className="h-full w-full object-cover aspect-square" />
                                                     ) : (
                                                         <span className="text-xs font-bold text-violet-600 dark:text-violet-400">{initials(member.full_name)}</span>
                                                     )}
